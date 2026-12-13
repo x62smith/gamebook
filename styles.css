@@ -292,3 +292,13 @@ body.noscroll { overflow: hidden; }
 .pr-main { min-width: 0; }
 .pr-main .lr-name { display: block; font-weight: 600; }
 .pr-main .crumb { display: block; margin-top: 0; }
+
+/* Connections: soft color coding. Gold = leads to, blue = comes from. */
+.conn-head.out > span:first-child { color: var(--accent); }
+.conn-head.in > span:first-child { color: #7fb2ff; }
+.card.conn-out { background: rgba(232,176,74,.07); border-color: rgba(232,176,74,.30); border-left: 3px solid var(--accent); }
+.card.conn-in { background: rgba(110,165,255,.08); border-color: rgba(110,165,255,.30); border-left: 3px solid #6ea5ff; }
+.card.conn-out .link-row { border-bottom-color: rgba(232,176,74,.18); }
+.card.conn-in .link-row { border-bottom-color: rgba(110,165,255,.20); }
+.card.conn-out .lr-open:active { background: rgba(232,176,74,.10); }
+.card.conn-in .lr-open:active { background: rgba(110,165,255,.12); }

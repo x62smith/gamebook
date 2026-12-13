@@ -80,7 +80,8 @@ If the app still shows the old version, close it fully and open it again. The se
 
 ## Troubleshooting
 
+- **Names in Firebase**: your *project* has a name and an ID (Project settings → General → Project ID, often the name plus a few characters). Use the **Project ID** for `projectId` and in `authDomain`. The *database* is normally called `(default)` and needs no setting. If you gave your database a custom name, add `, databaseId: "that-name"` as shown in `firebase-config.js`. On the free plan the database is normally `(default)`.
 - **"Authorized domains" error when signing in**: repeat step 3c-4.
 - **"No access for ..." message**: that email isn't in the rules yet (step 3f).
 - **Google sign-in does nothing in the Home Screen app**: use **Use email and password instead**. Create an account with the same email; Firebase emails you a link to verify it. The rules treat it the same as Google as long as the email is on your list.
-- **Making changes to the app files later**: open `sw.js` and change `gamebook-v4` to `gamebook-v5` (and so on) so phones pick up the new version.
+- **Making changes to the app files later**: open `sw.js` and change `gamebook-v6` to `gamebook-v7` (and so on) so phones pick up the new version.

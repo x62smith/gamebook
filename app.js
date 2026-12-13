@@ -377,9 +377,9 @@
         onclick: () => { remove(); save(); const y = window.scrollY; renderDetail(); window.scrollTo(0, y); toast('Connection removed'); }
       }, '×'));
 
-    const head = (label, btnText, fn) => h('div', { class: 'conn-head' },
+    const head = (label, btnText, fn, tone) => h('div', { class: 'conn-head ' + tone },
       h('span', null, label), h('button', { type: 'button', class: 'link', onclick: fn }, btnText));
-    const block = (items, none) => items.length ? h('div', { class: 'card list' }, items) : h('div', { class: 'conn-none' }, none);
+    const block = (items, none, tone) => items.length ? h('div', { class: 'card list conn-' + tone }, items) : h('div', { class: 'conn-none' }, none);
 
     // Full chain of what each game leads to, with loop protection.
     const MAX_DEPTH = 8;
@@ -397,10 +397,10 @@
 
     const parts = [
       h('div', { class: 'section-title' }, 'Connections'),
-      head('Leads to', out.length ? 'Choose games' : '+ Choose games', () => chooseLeadsTo(g)),
-      block(out.map(t => row(t, () => { g.links = g.links.filter(id => id !== t.id); g.updated = Date.now(); })), 'Not connected to any next game yet.'),
-      head('Comes from', into.length ? 'Choose games' : '+ Choose games', () => chooseComesFrom(g)),
-      block(into.map(t => row(t, () => { t.links = t.links.filter(id => id !== g.id); t.updated = Date.now(); })), 'No game leads here yet.')
+      head('Leads to', out.length ? 'Choose games' : '+ Choose games', () => chooseLeadsTo(g), 'out'),
+      block(out.map(t => row(t, () => { g.links = g.links.filter(id => id !== t.id); g.updated = Date.now(); })), 'Not connected to any next game yet.', 'out'),
+      head('Comes from', into.length ? 'Choose games' : '+ Choose games', () => chooseComesFrom(g), 'in'),
+      block(into.map(t => row(t, () => { t.links = t.links.filter(id => id !== g.id); t.updated = Date.now(); })), 'No game leads here yet.', 'in')
     ];
     if (out.some(t => t.links.length)) {
       parts.push(h('div', { class: 'conn-label' }, 'Full flow'),
