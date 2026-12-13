@@ -101,15 +101,17 @@
 
   // ---------- navigation ----------
   let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [], editFrom = [], editLevel = '';
-  let filter = { cat: null, sub: null };
+  // Where you are on the Games tab: the category list ('home'), one category ('cat'), or everything ('all').
+  let lib = { mode: 'home', cat: null };
   let levelFilter = null;
   let libScroll = 0;
 
   const TAB_OF = () => ({ library: 'library', detail: 'library', edit: editingId ? 'library' : 'new', cats: 'cats', backup: 'backup' })[view];
   const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup' };
 
-  function go(v) {
+  function go(v, opts) {
     if (view === 'library') libScroll = window.scrollY;
+    if (opts && opts.top) libScroll = 0;
     view = v;
     document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === 'view-' + v));
     document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === TAB_OF()));
@@ -123,20 +125,23 @@
   }
 
   $('#backBtn').addEventListener('click', () => {
-    if (view === 'edit' && editingId) { gameId = editingId; go('detail'); } else go('library');
+    if (view === 'edit' && editingId) { gameId = editingId; go('detail'); }
+    else if (view === 'library') setLib('home');
+    else go('library');
   });
   $('#topAction').addEventListener('click', () => { if (view === 'detail') startEdit(gameId); });
   document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => {
     const t = b.dataset.tab;
     if (t === 'new') startNew();
+    else if (t === 'library' && view === 'library' && lib.mode !== 'home') setLib('home');
     else go(t);
   }));
 
   function startNew() {
     editingId = null;
     draft = {
-      cat: filter.cat && filter.cat !== NONE ? filter.cat : null,
-      sub: filter.sub && filter.sub !== NONE ? filter.sub : null
+      cat: lib.mode === 'cat' && lib.cat !== NONE ? lib.cat : null,
+      sub: null
     };
     go('edit');
   }
@@ -148,45 +153,36 @@
     return h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), onclick: fn },
       label, n != null ? h('span', { class: 'n' }, n) : null);
   }
-  function centerActive(box) {
-    const el = box.querySelector('.chip.on');
-    if (el) box.scrollLeft = el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2;
+  function setLib(mode, cat) {
+    lib = { mode, cat: cat || null };
+    $('#search').value = '';
+    go('library', { top: true });
+  }
+  function libTitle() {
+    if (lib.mode === 'all') return 'All games';
+    if (lib.mode === 'cat') return lib.cat === NONE ? 'Other' : (catById(lib.cat) || {}).name || 'Games';
+    return 'Games';
+  }
+
+  function catRow(label, n, sub, onclick, extra) {
+    return h('button', { type: 'button', class: 'cat-card' + (extra || '') + (n ? '' : ' zero'), onclick },
+      h('div', { class: 'cc-main' }, h('span', { class: 'cc-name' }, label), sub ? h('span', { class: 'cc-sub' }, sub) : null),
+      h('span', { class: 'cc-count' }, n),
+      h('span', { class: 'chev' }, '›'));
   }
 
   function renderLibrary() {
-    if (filter.cat && filter.cat !== NONE && !catById(filter.cat)) filter = { cat: null, sub: null };
-    const cat = catById(filter.cat);
-    if (filter.sub && filter.sub !== NONE && !(cat && cat.subs.some(s => s.id === filter.sub))) filter.sub = null;
+    if (lib.mode === 'cat' && lib.cat !== NONE && !catById(lib.cat)) lib = { mode: 'home', cat: null };
+    const cat = lib.mode === 'cat' ? catById(lib.cat) : null;
 
-    // Category chips
-    const counts = {};
-    state.games.forEach(g => { const k = gcat(g); counts[k] = (counts[k] || 0) + 1; });
-    const set = (c, s) => () => { filter = { cat: c, sub: s }; renderLibrary(); };
-    const cc = [chip('All', !filter.cat, set(null, null), state.games.length)];
-    state.cats.forEach(c => cc.push(chip(c.name, filter.cat === c.id, set(c.id, null), counts[c.id] || 0)));
-    if (counts[NONE]) cc.push(chip('Other', filter.cat === NONE, set(NONE, null), counts[NONE]));
-    const catBox = $('#catChips');
-    catBox.replaceChildren(...cc);
-    centerActive(catBox);
+    // Header + search box follow where you are
+    const deeper = lib.mode !== 'home';
+    $('#title').textContent = libTitle();
+    $('#backBtn').hidden = !deeper;
+    $('.topbar').classList.toggle('has-back', deeper);
+    $('#search').placeholder = lib.mode === 'cat' ? `Search in ${libTitle()}` : 'Search games and notes';
 
-    // Subcategory chips
-    const subBox = $('#subChips');
-    if (cat && cat.subs.length) {
-      const inCat = state.games.filter(g => gcat(g) === cat.id);
-      const sc = {};
-      inCat.forEach(g => { const k = gsub(g) || NONE; sc[k] = (sc[k] || 0) + 1; });
-      const sub = [chip(`All ${cat.name}`, !filter.sub, set(cat.id, null), inCat.length)];
-      cat.subs.forEach(s => sub.push(chip(s.name, filter.sub === s.id, set(cat.id, s.id), sc[s.id] || 0)));
-      if (sc[NONE]) sub.push(chip('General', filter.sub === NONE, set(cat.id, NONE), sc[NONE]));
-      subBox.replaceChildren(...sub);
-      subBox.hidden = false;
-      centerActive(subBox);
-    } else {
-      subBox.replaceChildren();
-      subBox.hidden = true;
-    }
-
-    // Level chips (only shown once some game has a level)
+    // Level buttons (only shown once some game has a level)
     const lvBox = $('#lvlChips');
     if (state.games.some(g => g.level)) {
       lvBox.replaceChildren(
@@ -200,43 +196,79 @@
       lvBox.hidden = false;
     } else { lvBox.replaceChildren(); lvBox.hidden = true; levelFilter = null; }
 
-    // List
-    const root = $('#gameList');
-    root.replaceChildren();
-    if (!state.games.length) {
-      return root.append(empty('No games yet', 'Add your first constraint-led game to start your library.',
-        h('button', { type: 'button', class: 'primary', onclick: startNew }, 'Add a game')));
-    }
-    const q = $('#search').value.trim().toLowerCase();
-    const list = state.games.filter(g => {
-      if (filter.cat && gcat(g) !== filter.cat) return false;
-      if (filter.sub && (filter.sub === NONE ? gsub(g) !== null : gsub(g) !== filter.sub)) return false;
-      if (levelFilter && g.level !== levelFilter) return false;
-      if (q) {
-        const hay = [g.name, g.desc, g.constraints, g.goal, g.coaching, crumb(g), ...g.notes.map(n => n.text)].join(' ').toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-    if (!list.length) return root.append(empty('Nothing here', q ? 'No games match your search.' : 'No games in this category yet.'));
+    const root = $('#gameList'), jump = $('#jumpChips');
+    root.replaceChildren(); jump.replaceChildren(); jump.hidden = true;
 
-    const groups = [];
-    if (filter.cat && filter.sub) groups.push({ title: null, items: list });
-    else if (filter.cat === NONE) groups.push({ title: null, items: list });
-    else if (cat) {
-      if (cat.subs.length) {
-        cat.subs.forEach(s => groups.push({ title: s.name, items: list.filter(g => gsub(g) === s.id) }));
-        groups.push({ title: 'General', items: list.filter(g => gsub(g) === null) });
-      } else groups.push({ title: null, items: list });
-    } else {
-      state.cats.forEach(c => groups.push({ title: c.name, items: list.filter(g => gcat(g) === c.id) }));
-      groups.push({ title: 'Other', items: list.filter(g => gcat(g) === NONE) });
+    const q = $('#search').value.trim().toLowerCase();
+    const levelOk = g => !levelFilter || g.level === levelFilter;
+    const scope = state.games.filter(g => lib.mode !== 'cat' || gcat(g) === lib.cat);
+    const textOk = g => !q || [g.name, g.desc, g.constraints, g.goal, g.coaching, crumb(g), ...g.notes.map(n => n.text)]
+      .join(' ').toLowerCase().includes(q);
+    const visible = scope.filter(g => levelOk(g) && textOk(g));
+    const addBtn = label => h('button', { type: 'button', class: 'primary', onclick: startNew }, label);
+
+    // Grouped game list, with quick-jump buttons when there are several headings
+    const heads = {};
+    function addGroups(groups, withJump) {
+      const jumps = [];
+      groups.forEach(gr => {
+        if (!gr.items.length) return;
+        if (gr.title) {
+          const head = h('div', { class: 'group-head' }, h('span', null, gr.title), h('span', { class: 'c' }, gr.items.length));
+          heads[gr.key] = head;
+          root.append(head);
+          jumps.push([gr.key, gr.title, gr.items.length]);
+        }
+        gr.items.sort(byName).forEach(g => root.append(gameCard(g)));
+      });
+      if (withJump && jumps.length >= 3) {
+        jump.replaceChildren(...jumps.map(([key, title, n]) =>
+          chip(title, false, () => heads[key].scrollIntoView({ behavior: 'smooth', block: 'start' }), n)));
+        jump.hidden = false;
+      }
     }
-    groups.forEach(gr => {
-      if (!gr.items.length) return;
-      if (gr.title) root.append(h('div', { class: 'group-head' }, h('span', null, gr.title), h('span', { class: 'c' }, gr.items.length)));
-      gr.items.sort(byName).forEach(g => root.append(gameCard(g)));
-    });
+    const byCategory = items => [
+      ...state.cats.map(c => ({ key: c.id, title: c.name, items: items.filter(g => gcat(g) === c.id) })),
+      { key: NONE, title: 'Other', items: items.filter(g => gcat(g) === NONE) }
+    ];
+    const bySub = items => cat && cat.subs.length
+      ? [...cat.subs.map(s => ({ key: s.id, title: s.name, items: items.filter(g => gsub(g) === s.id) })),
+         { key: NONE, title: 'General', items: items.filter(g => gsub(g) === null) }]
+      : [{ key: 'all', title: null, items }];
+
+    // Searching: a flat, grouped list of matches (inside this category if you're in one)
+    if (q) {
+      if (!visible.length) return root.append(empty('No matches', 'Try a different search.'));
+      return addGroups(lib.mode === 'cat' ? bySub(visible) : byCategory(visible), false);
+    }
+
+    if (lib.mode === 'home') {
+      const counts = {};
+      state.games.filter(levelOk).forEach(g => { const k = gcat(g); counts[k] = (counts[k] || 0) + 1; });
+      const total = state.games.filter(levelOk).length;
+      if (!state.games.length) {
+        root.append(h('div', { class: 'card first-run' },
+          h('div', { class: 'fr-title' }, 'No games yet'),
+          h('div', { class: 'fr-text' }, 'Add your first game, then browse them by category here.'),
+          addBtn('Add a game')));
+      } else {
+        root.append(catRow('All games', total, 'Everything in one list', () => setLib('all'), ' all'));
+      }
+      state.cats.forEach(c => root.append(catRow(c.name, counts[c.id] || 0,
+        c.subs.map(s => s.name).join(' · '), () => setLib('cat', c.id))));
+      if (counts[NONE]) root.append(catRow('Other', counts[NONE], 'No category', () => setLib('cat', NONE)));
+      return;
+    }
+
+    if (lib.mode === 'all') {
+      if (!visible.length) return root.append(empty('Nothing here', 'No games at this level.'));
+      return addGroups(byCategory(visible), true);
+    }
+
+    // One category
+    if (!scope.length) return root.append(empty('No games here yet', 'Add one to this category.', addBtn('Add a game here')));
+    if (!visible.length) return root.append(empty('Nothing at this level here', 'Try another level.'));
+    addGroups(bySub(visible), true);
   }
 
   function levelPill(g) {

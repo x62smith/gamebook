@@ -71,7 +71,7 @@ If the app still shows the old version, close it fully and open it again. The se
 
 ## Using the app
 
-- **Games**: browse by category and subcategory. Search covers names, descriptions and notes.
+- **Games**: the home screen is a list of your categories with how many games each holds. Tap one to see its games grouped by subcategory, or tap **All games** for everything. **Back** (or tapping the Games tab again) returns to the list. Search covers names, descriptions and notes, and searches inside a category when you're in one.
 - **New**: add a game. Only the name is required. You can also set a **Level**: Easy (green), Intermediate (orange) or Advanced (red). Levels show on the game cards, and you can filter by them on the Games tab.
 - **Open a game** to read it and add dated notes. **Edit** is at the top right. On a game's page, **Connections** lets you tick the games it **leads to** and the games that **lead here**. Tap **Choose games**, tick as many as you like, then **Done**.
 - **Duplicate as a new variation** and **Share as text** are at the bottom of a game.
@@ -84,4 +84,4 @@ If the app still shows the old version, close it fully and open it again. The se
 - **"Authorized domains" error when signing in**: repeat step 3c-4.
 - **"No access for ..." message**: that email isn't in the rules yet (step 3f).
 - **Google sign-in does nothing in the Home Screen app**: use **Use email and password instead**. Create an account with the same email; Firebase emails you a link to verify it. The rules treat it the same as Google as long as the email is on your list.
-- **Making changes to the app files later**: open `sw.js` and change `gamebook-v9` to `gamebook-v10` (and so on) so phones pick up the new version.
+- **Making changes to the app files later**: open `sw.js` and change `gamebook-v11` to `gamebook-v12` (and so on) so phones pick up the new version.
