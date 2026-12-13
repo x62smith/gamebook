@@ -5,6 +5,8 @@
   const BACKUP_KEY = 'gamebook.lastBackup';
   const VERSION = '1.0';
   const NONE = '__none';
+  const LEVELS = [['easy', 'Easy'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']];
+  const levelName = id => (LEVELS.find(l => l[0] === id) || [])[1] || '';
 
   // Starting categories. Rename, reorder, add or delete any of these in the Categories tab.
   const SEED = [
@@ -98,8 +100,9 @@
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
   // ---------- navigation ----------
-  let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [], editFrom = [];
+  let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [], editFrom = [], editLevel = '';
   let filter = { cat: null, sub: null };
+  let levelFilter = null;
   let libScroll = 0;
 
   const TAB_OF = () => ({ library: 'library', detail: 'library', edit: editingId ? 'library' : 'new', cats: 'cats', backup: 'backup' })[view];
@@ -183,6 +186,20 @@
       subBox.hidden = true;
     }
 
+    // Level chips (only shown once some game has a level)
+    const lvBox = $('#lvlChips');
+    if (state.games.some(g => g.level)) {
+      lvBox.replaceChildren(
+        chip('All levels', !levelFilter, () => { levelFilter = null; renderLibrary(); }),
+        ...LEVELS.map(([id, label]) => {
+          const b = chip(label, levelFilter === id, () => { levelFilter = levelFilter === id ? null : id; renderLibrary(); });
+          b.classList.add('lv-' + id);
+          b.prepend(h('span', { class: 'ldot ' + id }));
+          return b;
+        }));
+      lvBox.hidden = false;
+    } else { lvBox.replaceChildren(); lvBox.hidden = true; levelFilter = null; }
+
     // List
     const root = $('#gameList');
     root.replaceChildren();
@@ -194,6 +211,7 @@
     const list = state.games.filter(g => {
       if (filter.cat && gcat(g) !== filter.cat) return false;
       if (filter.sub && (filter.sub === NONE ? gsub(g) !== null : gsub(g) !== filter.sub)) return false;
+      if (levelFilter && g.level !== levelFilter) return false;
       if (q) {
         const hay = [g.name, g.desc, g.constraints, g.goal, g.coaching, crumb(g), ...g.notes.map(n => n.text)].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
@@ -221,13 +239,17 @@
     });
   }
 
+  function levelPill(g) {
+    return g.level ? h('span', { class: 'lvl ' + g.level }, levelName(g.level)) : null;
+  }
+
   function gameCard(g) {
     const snip = g.desc || g.constraints || g.goal || g.coaching || '';
-    return h('button', { type: 'button', class: 'game', onclick: () => openGame(g.id) },
+    return h('button', { type: 'button', class: 'game' + (g.level ? ' lv-' + g.level : ''), onclick: () => openGame(g.id) },
       h('div', { class: 'game-top' },
         h('span', { class: 'game-name' }, g.name),
         g.notes.length ? h('span', { class: 'pill' }, plural(g.notes.length, 'note')) : null),
-      h('div', { class: 'crumb' }, crumb(g)),
+      h('div', { class: 'crumb-row' }, h('span', { class: 'crumb' }, crumb(g)), levelPill(g)),
       snip ? h('div', { class: 'snip' }, snip) : null);
   }
   $('#search').addEventListener('input', renderLibrary);
@@ -273,6 +295,7 @@
     $('#detailBody').replaceChildren(
       h('div', { class: 'crumb big' }, crumb(g)),
       h('h2', { class: 'gname' }, g.name),
+      g.level ? h('div', { class: 'lvl-line' }, levelPill(g)) : null,
       h('div', { class: 'meta' }, `Updated ${fmtDay(new Date(g.updated || g.created || Date.now()).toLocaleDateString('en-CA'))}`),
       hasAny
         ? h('div', { class: 'card blocks' },
@@ -312,7 +335,7 @@
       function row(g) {
         const check = h('span', { class: 'check' });
         const btn = h('button', { type: 'button', class: 'pick-row' }, check,
-          h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, g.name), h('span', { class: 'crumb' }, crumb(g))));
+          h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, g.name), h('span', { class: 'crumb' }, crumb(g))), levelPill(g));
         const paint = () => { const on = chosen.has(g.id); btn.classList.toggle('on', on); check.textContent = on ? '✓' : ''; };
         btn.addEventListener('click', () => { chosen.has(g.id) ? chosen.delete(g.id) : chosen.add(g.id); paint(); updateDone(); });
         paint();
@@ -371,6 +394,7 @@
     const row = (t, remove) => h('div', { class: 'link-row' },
       h('button', { type: 'button', class: 'lr-open', onclick: () => openGame(t.id) },
         h('div', { class: 'lr-main' }, h('span', { class: 'lr-name' }, t.name), h('span', { class: 'crumb' }, crumb(t))),
+        levelPill(t),
         h('span', { class: 'chev' }, '›')),
       h('button', {
         type: 'button', class: 'icon-btn', 'aria-label': `Remove connection to ${t.name}`,
@@ -395,7 +419,7 @@
     const copy = {
       id: uid(), created: Date.now(), updated: Date.now(), notes: [],
       name: g.name + ' (copy)', cat: g.cat, sub: g.sub,
-      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice()
+      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice(), level: g.level || ''
     };
     state.games.push(copy); save();
     toast('Duplicated');
@@ -404,6 +428,7 @@
 
   function gameToText(g, withNotes) {
     const parts = [g.name, crumb(g)];
+    if (g.level) parts.push('Level: ' + levelName(g.level));
     const sec = (l, t) => { if (t) parts.push('', l.toUpperCase(), t); };
     sec('Setup / description', g.desc);
     sec('Constraints & rules', g.constraints);
@@ -477,6 +502,14 @@
     if (res) { editFrom = res; renderLinkEditor(); }
   });
 
+  function renderLevelChips() {
+    $('#levelChips').replaceChildren(...LEVELS.map(([id, label]) =>
+      h('button', {
+        type: 'button', class: `chip lv-${id}` + (editLevel === id ? ' on' : ''),
+        onclick: () => { editLevel = editLevel === id ? '' : id; renderLevelChips(); }
+      }, h('span', { class: 'ldot ' + id }), label)));
+  }
+
   function renderEdit() {
     const g = editingId ? getGame(editingId) : draft;
     if (editingId && !g) return go('library');
@@ -487,6 +520,8 @@
     $('#fCoach').value = g.coaching || '';
     fillCat(g.cat, g.sub);
     editLinks = (g.links || []).slice();
+    editLevel = LEVELS.some(l => l[0] === g.level) ? g.level : '';
+    renderLevelChips();
     editFrom = editingId
       ? state.games.filter(x => x.id !== editingId && x.links.includes(editingId)).map(x => x.id)
       : [];
@@ -502,6 +537,7 @@
       name: $('#fName').value.trim().replace(/\s+/g, ' '),
       cat: $('#fCat').value || null,
       sub: $('#fSub').value || null,
+      level: editLevel || '',
       desc: clean($('#fDesc').value.trim()),
       constraints: clean($('#fCons').value.trim()),
       goal: clean($('#fGoal').value.trim()),
@@ -673,6 +709,7 @@
     return {
       id: String(b.id), name: String(b.name),
       cat: b.cat || null, sub: b.sub || null,
+      level: LEVELS.some(l => l[0] === b.level) ? b.level : '',
       desc: clean(b.desc), constraints: clean(b.constraints), goal: clean(b.goal), coaching: clean(b.coaching),
       links: (Array.isArray(b.links) ? b.links : []).filter(Boolean).map(String),
       created: Number(b.created) || Date.now(), updated: Number(b.updated) || Number(b.created) || 0,
@@ -734,6 +771,7 @@
   const str = v => String(v == null ? '' : v);
   const canonGame = (id, d) => ({
     id: String(id), name: str(d.name), cat: d.cat || null, sub: d.sub || null,
+    level: LEVELS.some(l => l[0] === d.level) ? d.level : '',
     desc: str(d.desc), constraints: str(d.constraints), goal: str(d.goal), coaching: str(d.coaching),
     links: Array.isArray(d.links) ? d.links.map(String) : [],
     created: Number(d.created) || 0, updated: Number(d.updated) || 0

@@ -27,6 +27,7 @@
     <input type="search" id="search" placeholder="Search games and notes" enterkeyhint="search">
     <div class="chips scroll" id="catChips"></div>
     <div class="chips scroll sub" id="subChips" hidden></div>
+    <div class="chips scroll sub" id="lvlChips" hidden></div>
     <div id="gameList"></div>
   </section>
 
@@ -51,6 +52,11 @@
         <span>Subcategory</span>
         <select id="fSub"></select>
       </label>
+
+      <div class="field">
+        <span>Level <em>optional</em></span>
+        <div class="chips" id="levelChips"></div>
+      </div>
 
       <label class="field">
         <span>Setup / description</span>

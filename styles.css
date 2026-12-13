@@ -305,3 +305,27 @@ body.noscroll { overflow: hidden; }
 
 .link-chip.out { background: rgba(232,176,74,.10); border-color: rgba(232,176,74,.40); }
 .link-chip.in { background: rgba(110,165,255,.10); border-color: rgba(110,165,255,.40); }
+
+/* Level: easy = green, intermediate = orange, advanced = red */
+:root { --easy: #34c47c; --mid: #ff9a3d; --adv: #ff5d5d; }
+.lvl {
+  flex: none; display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid; white-space: nowrap;
+}
+.lvl.easy { color: var(--easy); background: rgba(52,196,124,.12); border-color: rgba(52,196,124,.40); }
+.lvl.intermediate { color: var(--mid); background: rgba(255,154,61,.12); border-color: rgba(255,154,61,.40); }
+.lvl.advanced { color: var(--adv); background: rgba(255,93,93,.12); border-color: rgba(255,93,93,.40); }
+.lvl-line { margin: 6px 0 2px; }
+.crumb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+.crumb-row .crumb { margin-top: 0; }
+.game.lv-easy { border-left: 4px solid var(--easy); }
+.game.lv-intermediate { border-left: 4px solid var(--mid); }
+.game.lv-advanced { border-left: 4px solid var(--adv); }
+.ldot { flex: none; width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.ldot.easy { background: var(--easy); } .ldot.intermediate { background: var(--mid); } .ldot.advanced { background: var(--adv); }
+.chips .chip.lv-easy.on { background: var(--easy); border-color: var(--easy); color: #052012; }
+.chips .chip.lv-intermediate.on { background: var(--mid); border-color: var(--mid); color: #2b1500; }
+.chips .chip.lv-advanced.on { background: var(--adv); border-color: var(--adv); color: #2b0606; }
+.chips .chip.on .ldot { background: currentColor; opacity: .55; }
+.lr-open .lvl { margin-left: auto; }
+.pick-row .lvl { margin-left: auto; }
