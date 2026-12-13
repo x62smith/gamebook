@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0f13">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Game Book">
+<title>Game Book</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <button type="button" class="top-btn" id="backBtn" hidden>‹ Back</button>
+  <h1 id="title">Games</h1>
+  <button type="button" class="top-btn right" id="topAction" hidden>Edit</button>
+</header>
+
+<main>
+  <!-- LIBRARY -->
+  <section id="view-library" class="view active">
+    <input type="search" id="search" placeholder="Search games and notes" enterkeyhint="search">
+    <div class="chips scroll" id="catChips"></div>
+    <div class="chips scroll sub" id="subChips" hidden></div>
+    <div id="gameList"></div>
+  </section>
+
+  <!-- GAME DETAIL -->
+  <section id="view-detail" class="view">
+    <div id="detailBody"></div>
+  </section>
+
+  <!-- NEW / EDIT -->
+  <section id="view-edit" class="view">
+    <form id="editForm" autocomplete="off" novalidate>
+      <label class="field">
+        <span>Name</span>
+        <input type="text" id="fName" placeholder="e.g. Sweep or Stay" autocapitalize="sentences" enterkeyhint="next">
+      </label>
+
+      <label class="field">
+        <span>Category</span>
+        <select id="fCat"></select>
+      </label>
+      <label class="field" id="subWrap">
+        <span>Subcategory</span>
+        <select id="fSub"></select>
+      </label>
+
+      <label class="field">
+        <span>Setup / description</span>
+        <textarea id="fDesc" rows="3" placeholder="How is the game set up? Starting position, space, partner roles, how long a round runs."></textarea>
+      </label>
+      <label class="field">
+        <span>Constraints &amp; rules</span>
+        <textarea id="fCons" rows="3" placeholder="What limits shape the game? e.g. Top player cannot use hands to pass."></textarea>
+      </label>
+      <label class="field">
+        <span>Goal &amp; scoring</span>
+        <textarea id="fGoal" rows="3" placeholder="What is each player trying to do? How do points work, and when do you reset?"></textarea>
+      </label>
+      <label class="field">
+        <span>Coaching points &amp; variations</span>
+        <textarea id="fCoach" rows="3" placeholder="What to look for, questions to ask, ways to make it easier or harder."></textarea>
+      </label>
+
+      <button type="submit" class="primary" id="saveBtn">Save game</button>
+      <button type="button" class="danger-link" id="deleteBtn" hidden>Delete this game</button>
+    </form>
+  </section>
+
+  <!-- CATEGORIES -->
+  <section id="view-cats" class="view">
+    <p class="hint first">Edit a name by tapping it. Use the arrows to reorder.</p>
+    <div id="catList"></div>
+    <form id="addCatForm" class="inline-add">
+      <input id="newCat" placeholder="Add a category" autocapitalize="words" enterkeyhint="done">
+      <button type="submit" class="small-btn">Add</button>
+    </form>
+  </section>
+
+  <!-- BACKUP -->
+  <section id="view-backup" class="view">
+    <div class="group-title">Backup</div>
+    <div class="card list">
+      <div class="list-note" id="backupInfo"></div>
+      <button type="button" class="row-btn" id="exportJson">Save backup file</button>
+      <button type="button" class="row-btn" id="importBtn">Restore from backup</button>
+      <input type="file" id="importFile" hidden>
+    </div>
+    <p class="hint">Your games are stored only on this phone. Save a backup to Files or iCloud Drive every few weeks so you never lose your library.</p>
+
+    <div class="group-title">Export</div>
+    <div class="card list">
+      <button type="button" class="row-btn" id="exportText">Export all games as text</button>
+    </div>
+    <p class="hint">A readable copy of every game and its notes, handy for printing or sharing.</p>
+
+    <div class="group-title">Data</div>
+    <div class="card list">
+      <button type="button" class="row-btn danger" id="wipe">Delete all games</button>
+    </div>
+    <p class="hint center" id="about"></p>
+  </section>
+</main>
+
+<nav class="tabbar">
+  <button type="button" data-tab="library" class="active">
+    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+    <span>Games</span>
+  </button>
+  <button type="button" data-tab="new">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+    <span>New</span>
+  </button>
+  <button type="button" data-tab="cats">
+    <svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+    <span>Categories</span>
+  </button>
+  <button type="button" data-tab="backup">
+    <svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
+    <span>Backup</span>
+  </button>
+</nav>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
