@@ -246,3 +246,16 @@ input[type="search"] { margin-bottom: 14px; }
   transition: opacity .18s, transform .18s; max-width: 90vw; text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Sync card */
+#syncCard { display: grid; gap: 12px; }
+.sync-status { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.sdot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.sdot.ok { background: #34c47c; } .sdot.warn { background: var(--accent); } .sdot.bad { background: var(--danger); }
+.sync-who { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.sync-msg { font-size: 14px; color: #ffb4b4; }
+.sync-msg.plain { color: #b6bbc8; }
+.email-form { display: grid; gap: 10px; }
+.link { background: none; border: 0; color: var(--accent); font-weight: 600; font-size: 15px; padding: 6px; }
+.link.center { display: block; margin: 0 auto; }
+button:disabled { opacity: .5; }

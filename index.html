@@ -92,6 +92,9 @@
 
   <!-- BACKUP -->
   <section id="view-backup" class="view">
+    <div class="group-title">Sync between devices</div>
+    <div class="card" id="syncCard"></div>
+
     <div class="group-title">Backup</div>
     <div class="card list">
       <div class="list-note" id="backupInfo"></div>
@@ -99,7 +102,7 @@
       <button type="button" class="row-btn" id="importBtn">Restore from backup</button>
       <input type="file" id="importFile" hidden>
     </div>
-    <p class="hint">Your games are stored only on this phone. Save a backup to Files or iCloud Drive every few weeks so you never lose your library.</p>
+    <p class="hint">Even with sync on, a backup file is a good safety net. Save one to Files or iCloud Drive every few weeks.</p>
 
     <div class="group-title">Export</div>
     <div class="card list">
@@ -129,12 +132,14 @@
     <span>Categories</span>
   </button>
   <button type="button" data-tab="backup">
-    <svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
-    <span>Backup</span>
+    <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 13a8 8 0 0 0 14.5 4.5M5 4v4h4M19 20v-4h-4"/></svg>
+    <span>Sync</span>
   </button>
 </nav>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="firebase-config.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

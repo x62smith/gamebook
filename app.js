@@ -76,6 +76,7 @@
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { toast('Could not save. Storage may be full.'); }
+    pushChanges();
   }
   let state = load();
 
@@ -102,7 +103,7 @@
   let libScroll = 0;
 
   const TAB_OF = () => ({ library: 'library', detail: 'library', edit: editingId ? 'library' : 'new', cats: 'cats', backup: 'backup' })[view];
-  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Backup' };
+  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup' };
 
   function go(v) {
     if (view === 'library') libScroll = window.scrollY;
@@ -444,6 +445,10 @@
       links: editLinks.filter(id => getGame(id) && id !== editingId)
     };
     if (!data.name) { toast('Give the game a name'); $('#fName').focus(); return; }
+    if (editingId && !getGame(editingId)) {
+      toast('This game was removed on another device');
+      editingId = null; go('library'); return;
+    }
     if (editingId) {
       Object.assign(getGame(editingId), data, { updated: Date.now() });
       gameId = editingId;
@@ -556,7 +561,8 @@
       : last
         ? `${plural(state.games.length, 'game')}, ${plural(nNotes, 'note')}. Last backup: ${new Date(Number(last)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
         : `${plural(state.games.length, 'game')}, ${plural(nNotes, 'note')}. No backup yet.`;
-    $('#about').textContent = `Game Book ${VERSION}. Stored on this device.`;
+    $('#about').textContent = `Game Book ${VERSION}. ${sync.user && sync.ready ? 'Synced to your account.' : 'Stored on this device.'}`;
+    renderSyncCard(true);
   }
 
   async function shareFile(name, text, type) {
@@ -635,12 +641,272 @@
 
   $('#wipe').addEventListener('click', () => {
     if (!state.games.length) return toast('Nothing to delete');
-    if (!confirm(`Delete all ${plural(state.games.length, 'game')} and their notes? This can't be undone. Save a backup first if you might want them.`)) return;
+    const everywhere = sync.user && sync.ready ? ' on every synced device' : '';
+    if (!confirm(`Delete all ${plural(state.games.length, 'game')} and their notes${everywhere}? This can't be undone. Save a backup first if you might want them.`)) return;
     state.games = []; save(); renderBackup(); toast('All games deleted');
   });
 
+  // ---------- sync (optional; needs firebase-config.js, see README) ----------
+  // How it works: the app always runs from local storage. When signed in, every save is diffed
+  // against the last known server copy and only the differences are written. Server changes
+  // (from other devices) arrive as snapshots and replace local state.
+  const Sync = window.GBSync || { configured: false };
+  const sync = {
+    on: !!Sync.configured, user: null, ready: false, base: null,
+    pending: false, fromServer: false, status: Sync.configured ? 'signedout' : 'unconfigured',
+    msg: '', showEmail: false, busy: false
+  };
+  const DIRTY_KEY = 'gamebook.dirty';
+  const migratedKey = () => 'gamebook.migrated.' + (sync.user ? sync.user.uid : '');
+
+  const str = v => String(v == null ? '' : v);
+  const canonGame = (id, d) => ({
+    id: String(id), name: str(d.name), cat: d.cat || null, sub: d.sub || null,
+    desc: str(d.desc), constraints: str(d.constraints), goal: str(d.goal), coaching: str(d.coaching),
+    links: Array.isArray(d.links) ? d.links.map(String) : [],
+    created: Number(d.created) || 0, updated: Number(d.updated) || 0
+  });
+  const canonNote = (gid, d) => ({ gameId: String(gid), text: str(d.text), date: str(d.date), ts: Number(d.ts) || 0 });
+  const canonCats = cats => ({
+    cats: (Array.isArray(cats) ? cats : []).map(c => ({
+      id: String(c.id), name: str(c.name),
+      subs: (Array.isArray(c.subs) ? c.subs : []).map(s => ({ id: String(s.id), name: str(s.name) }))
+    }))
+  });
+
+  function flatten(st) {
+    const docs = { 'meta/cats': canonCats(st.cats) };
+    st.games.forEach(g => {
+      docs['games/' + g.id] = canonGame(g.id, g);
+      (g.notes || []).forEach(n => { docs['notes/' + n.id] = canonNote(g.id, n); });
+    });
+    return docs;
+  }
+  function remoteDocs(r) {
+    const docs = {};
+    if (r.cats) docs['meta/cats'] = canonCats(r.cats.cats);
+    Object.entries(r.games).forEach(([id, d]) => { docs['games/' + id] = canonGame(id, d); });
+    Object.entries(r.notes).forEach(([id, d]) => { if (d && d.gameId) docs['notes/' + id] = canonNote(d.gameId, d); });
+    return docs;
+  }
+  function inflate(docs, fallbackCats) {
+    const cats = docs['meta/cats'] ? docs['meta/cats'].cats : fallbackCats;
+    const byId = {}, games = [];
+    Object.keys(docs).filter(p => p.startsWith('games/')).forEach(p => {
+      const g = Object.assign({}, docs[p], { notes: [] });
+      byId[g.id] = g; games.push(g);
+    });
+    Object.keys(docs).filter(p => p.startsWith('notes/')).forEach(p => {
+      const d = docs[p], g = byId[d.gameId];
+      if (g) g.notes.push({ id: p.slice(6), ts: d.ts, date: d.date, text: d.text });
+    });
+    games.forEach(g => g.notes.sort((x, y) => x.ts - y.ts || x.id.localeCompare(y.id)));
+    games.sort((x, y) => x.created - y.created || x.id.localeCompare(y.id));
+    return { cats, games };
+  }
+  const docsKey = docs => JSON.stringify(Object.keys(docs).sort().map(k => [k, docs[k]]));
+  function diffDocs(next, prev) {
+    const up = [], del = [];
+    for (const p in next) if (!(p in prev) || JSON.stringify(next[p]) !== JSON.stringify(prev[p])) up.push([p, next[p]]);
+    for (const p in prev) if (!(p in next)) del.push(p);
+    return { up, del };
+  }
+
+  // First sync on a device (or edits made while signed out): keep everything from both sides.
+  function mergeDocs(local, remote) {
+    const out = Object.assign({}, remote);
+    for (const p in local) {
+      if (p === 'meta/cats') continue;
+      if (!(p in out)) out[p] = local[p];
+      else if (p.startsWith('games/') && local[p].updated > out[p].updated) out[p] = local[p];
+    }
+    const lc = local['meta/cats'] && local['meta/cats'].cats;
+    const rc = remote['meta/cats'] && remote['meta/cats'].cats;
+    if (!rc) {
+      if (lc) out['meta/cats'] = { cats: lc };
+    } else if (lc && JSON.stringify(lc) !== JSON.stringify(canonCats(seedCats()).cats)) {
+      // Local categories were customised: add anything the server doesn't have.
+      const cats = rc.map(c => Object.assign({}, c, { subs: c.subs.slice() }));
+      lc.forEach(c => {
+        const m = cats.find(x => x.id === c.id);
+        if (!m) cats.push(c);
+        else c.subs.forEach(s => { if (!m.subs.some(x => x.id === s.id)) m.subs.push(s); });
+      });
+      out['meta/cats'] = { cats };
+    }
+    return out;
+  }
+
+  function pushChanges() {
+    if (!sync.on) return;
+    if (!sync.ready) { try { localStorage.setItem(DIRTY_KEY, '1'); } catch (e) { /* ignore */ } return; }
+    const next = flatten(state);
+    const { up, del } = diffDocs(next, sync.base);
+    if (!up.length && !del.length) return;
+    sync.base = next;
+    sync.pending = true;
+    refreshSyncUI();
+    Sync.write(up, del).catch(syncWriteError);
+  }
+  function syncWriteError(err) {
+    console.error(err);
+    toast(err && err.code === 'permission-denied' ? "This account can't change the shared library" : "Couldn't sync. It will retry.");
+  }
+
+  function applyIncoming(docs) {
+    const next = inflate(docs, state.cats);
+    if (docsKey(flatten(next)) === docsKey(flatten(state))) return;
+    state = next;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+    rerenderAfterRemote();
+  }
+
+  function rerenderAfterRemote() {
+    if (view === 'edit') return; // never disturb a form someone is typing in
+    const y = window.scrollY;
+    if (view === 'detail') {
+      if (!getGame(gameId)) { toast('This game was removed on another device'); return go('library'); }
+      const box = $('#noteInput'), keep = box ? box.value : '';
+      renderDetail();
+      if (keep) { const n = $('#noteInput'); n.value = keep; autosize(n); }
+    } else if (view === 'cats') {
+      const a = document.activeElement;
+      if (a && a.closest && a.closest('#view-cats') && a.tagName === 'INPUT') return;
+      renderCats();
+    } else if (view === 'library') renderLibrary();
+    else if (view === 'backup') renderBackup();
+    window.scrollTo(0, y);
+  }
+
+  function onRemote(r) {
+    if (!sync.user) return;
+    const remote = remoteDocs(r);
+    sync.pending = r.pending;
+    sync.fromServer = r.fromServer;
+    let incoming = remote;
+    if (!sync.ready) {
+      const migrated = localStorage.getItem(migratedKey()) === '1';
+      const dirty = localStorage.getItem(DIRTY_KEY) === '1';
+      if (!migrated && !r.fromServer) { refreshSyncUI(); return; } // first time: wait for the real server copy
+      if (!migrated || dirty) {
+        incoming = mergeDocs(flatten(state), remote);
+        const { up, del } = diffDocs(incoming, remote);
+        if (up.length || del.length) { sync.pending = true; Sync.write(up, del).catch(syncWriteError); }
+      }
+      try { localStorage.setItem(migratedKey(), '1'); localStorage.removeItem(DIRTY_KEY); } catch (e) { /* ignore */ }
+      sync.ready = true;
+      sync.status = 'ready';
+    }
+    sync.base = incoming;
+    applyIncoming(incoming);
+    refreshSyncUI();
+  }
+
+  function onAuth(u) {
+    sync.user = u; sync.ready = false; sync.base = null; sync.pending = false; sync.fromServer = false;
+    sync.busy = false;
+    sync.status = !u ? 'signedout' : u.verified ? 'connecting' : 'unverified';
+    refreshSyncUI(true);
+  }
+  function onSyncError(err) {
+    console.error(err);
+    sync.status = err && err.code === 'permission-denied' ? 'denied' : 'error';
+    sync.msg = err && err.code !== 'permission-denied' ? (err.message || 'Unknown error') : '';
+    refreshSyncUI(true);
+  }
+
+  function authErrorText(e) {
+    const c = (e && e.code) || '';
+    const map = {
+      'auth/popup-closed-by-user': '', 'auth/cancelled-popup-request': '',
+      'auth/popup-blocked': 'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.',
+      'auth/unauthorized-domain': "This site's address isn't authorized in Firebase yet (Authentication → Settings → Authorized domains).",
+      'auth/network-request-failed': "Couldn't reach the internet. Try again when you're online.",
+      'auth/invalid-credential': 'Wrong email or password.', 'auth/wrong-password': 'Wrong email or password.',
+      'auth/user-not-found': 'Wrong email or password.',
+      'auth/email-already-in-use': 'That email already has an account. Try signing in instead.',
+      'auth/weak-password': 'Use a password with at least 6 characters.',
+      'auth/invalid-email': 'That email address looks wrong.',
+      'auth/missing-password': 'Enter your password.',
+      'auth/operation-not-allowed': 'That sign-in method is turned off. Enable it in Firebase under Authentication → Sign-in method.',
+      'not-verified': "That email isn't verified yet. Open the link we emailed you, then try again.",
+      'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.'
+    };
+    return c in map ? map[c] : `Sign-in failed${c ? ` (${c})` : ''}.`;
+  }
+
+  async function doAuth(fn, okMsg) {
+    sync.busy = true; sync.msg = '';
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    refreshSyncUI(true);
+    try { await fn(); sync.msg = okMsg || ''; }
+    catch (e) { sync.msg = authErrorText(e); }
+    sync.busy = false;
+    refreshSyncUI(true);
+  }
+
+  function syncLabel() {
+    const email = sync.user ? sync.user.email : '';
+    switch (sync.status) {
+      case 'unconfigured': return ['bad', 'Sync is not set up yet. See the README.'];
+      case 'signedout': return ['warn', 'Not signed in. Your games are only on this device.'];
+      case 'unverified': return ['warn', 'Verify your email address to continue.'];
+      case 'denied': return ['bad', `No access for ${email}. Ask the owner to add this address.`];
+      case 'error': return ['bad', 'Sync problem. Your games are safe on this device.'];
+      case 'connecting': return ['warn', 'Connecting…'];
+      default:
+        if (sync.pending) return ['warn', 'Syncing…'];
+        return sync.fromServer ? ['ok', 'Up to date'] : ['warn', "Offline. Changes will sync when you're back online."];
+    }
+  }
+
+  function refreshSyncUI(force) {
+    if (view === 'backup') renderSyncCard(force);
+  }
+
+  function renderSyncCard(force) {
+    const card = $('#syncCard');
+    if (!card) return;
+    const a = document.activeElement;
+    if (!force && a && card.contains(a) && a.tagName === 'INPUT') return; // don't interrupt typing
+    const [tone, label] = syncLabel();
+    const rows = [h('div', { class: 'sync-status' }, h('span', { class: 'sdot ' + tone }), h('span', null, label))];
+    if (sync.user) rows.push(h('div', { class: 'sync-who' }, `Signed in as ${sync.user.email}`));
+    if (sync.msg) rows.push(h('div', { class: 'sync-msg' }, sync.msg));
+
+    if (!sync.on) {
+      // nothing else to show
+    } else if (!sync.user) {
+      rows.push(h('button', { type: 'button', class: 'primary', disabled: sync.busy, onclick: () => doAuth(() => Sync.signInGoogle()) }, 'Sign in with Google'));
+      rows.push(h('button', { type: 'button', class: 'link center', onclick: () => { sync.showEmail = !sync.showEmail; renderSyncCard(true); } },
+        sync.showEmail ? 'Hide email sign-in' : 'Use email and password instead'));
+      if (sync.showEmail) {
+        const em = h('input', { type: 'email', placeholder: 'Email', autocomplete: 'email', autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'next' });
+        const pw = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password', enterkeyhint: 'go' });
+        rows.push(h('div', { class: 'email-form' }, em, pw,
+          h('button', { type: 'button', class: 'secondary', disabled: sync.busy, onclick: () => doAuth(() => Sync.signInEmail(em.value.trim(), pw.value)) }, 'Sign in'),
+          h('button', { type: 'button', class: 'secondary', disabled: sync.busy, onclick: () => doAuth(() => Sync.signUpEmail(em.value.trim(), pw.value), 'Account created. Check your email for a verification link.') }, 'Create account'),
+          h('button', { type: 'button', class: 'link center', onclick: () => {
+            if (!em.value.trim()) { sync.msg = 'Type your email above first.'; return renderSyncCard(true); }
+            doAuth(() => Sync.resetPassword(em.value.trim()), 'Password reset email sent.');
+          } }, 'Forgot password?')));
+      }
+    } else {
+      if (sync.status === 'unverified') {
+        rows.push(h('div', { class: 'sync-msg plain' }, 'We sent a verification link to your email. Open it, then come back and tap the button below.'));
+        rows.push(h('button', { type: 'button', class: 'primary', disabled: sync.busy, onclick: () => doAuth(async () => {
+          if (!(await Sync.recheckVerified())) throw Object.assign(new Error('not verified'), { code: 'not-verified' });
+        }) }, "I've verified my email"));
+        rows.push(h('button', { type: 'button', class: 'link center', onclick: () => doAuth(() => Sync.resendVerification(), 'Verification email sent again.') }, 'Resend email'));
+      }
+      rows.push(h('button', { type: 'button', class: 'secondary', onclick: () => doAuth(() => Sync.signOut()) }, 'Sign out'));
+    }
+    card.replaceChildren(...rows);
+  }
+
   // ---------- start ----------
   go('library');
+  if (sync.on) Sync.init({ onAuth, onRemote, onError: onSyncError });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 })();

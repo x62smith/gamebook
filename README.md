@@ -1,38 +1,86 @@
 # Game Book: Constraint-Led Jiu Jitsu
 
-A personal iPhone app for storing your class games and the notes on what to change. Free, works offline, and your data stays on your phone.
+A library for your class games, with categories, connections between games, and dated notes on what to change.
+It works on its own on one device. With the optional setup below it also **syncs between your phone, your computer, and anyone else you approve.**
 
-## Upload to GitHub (one time)
-
-Everything is in one flat folder, with no subfolders to create.
+## 1. Put the app online (GitHub Pages)
 
 1. Unzip `gamebook.zip`.
-2. In your repository on GitHub, tap **Add file → Upload files** and upload every file from the folder:
-   `index.html`, `styles.css`, `app.js`, `sw.js`, `manifest.webmanifest`, `README.md`, `icon-180.png`, `icon-192.png`, `icon-512.png`.
-3. Commit the changes.
-4. If this is a new repository: go to **Settings → Pages**, set Source to **Deploy from a branch**, Branch **main**, folder **/ (root)**, then Save.
-   Your address will be `https://YOUR-USERNAME.github.io/REPO-NAME/`
+2. In your GitHub repository, choose **Add file → Upload files** and upload **every file** from the folder (there are no subfolders). Commit.
+3. First time only: **Settings → Pages**, Source **Deploy from a branch**, Branch **main**, folder **/ (root)**, Save.
+   Your address is `https://YOUR-USERNAME.github.io/REPO-NAME/`
 
-If you already uploaded the earlier Mat Log version to the same repository, uploading these files with the same names replaces it. You can delete the old `icons` folder if it's there.
+## 2. Install it on your iPhone
 
-## Install on your iPhone
+Open the address in **Safari**, tap **Share → Add to Home Screen → Add**. Open it from that icon from now on.
+On your computer you just open the same address in a browser.
 
-1. Open the address in **Safari**.
-2. Tap **Share**, then **Add to Home Screen**, then **Add**.
-3. Open Game Book from the Home Screen icon from now on.
+At this point the app already works, on that one device. To make devices share a library, continue below.
 
-If you're replacing an older version, open the app, close it fully, and open it again. The second launch picks up the update.
+## 3. Turn on sync (Firebase, free, about 15 minutes, one time)
 
-## Using it
+Firebase is Google's free online database. You don't need a credit card.
 
-- **Games**: browse by category, then subcategory (the chips at the top). Search covers names, descriptions and notes.
-- **New**: add a game with its setup, constraints and rules, goal and scoring, and coaching points. Only the name is required.
-- **Open a game** to read it, then add dated notes after class about what to change. **Edit** is at the top right.
-- **Connections**: in a game's Edit screen, use **Leads to** to link it to the games that come next. The game page then shows what it leads to, what leads into it, and the full chain. Tap any game in the chain to jump to it.
-- **Duplicate as a new variation** copies a game so you can change one constraint. **Share as text** sends it to a message or email.
-- **Categories**: tap a name to rename it. Use the arrows to reorder. Add or delete categories and subcategories.
-- **Backup**: save a backup file to Files or iCloud Drive every few weeks. Restore it on a new phone, or after clearing Safari data.
+**a. Create the project**
+1. Go to <https://console.firebase.google.com> and sign in with your Google account.
+2. **Create a project**. Name it `game-book`. You can turn off Google Analytics.
 
-## Making changes later
+**b. Create the database**
+1. In the left menu: **Build → Firestore Database → Create database**.
+2. Choose the **Standard** edition and a location near you. Start in **production mode**.
 
-Edit the files on GitHub. Then open `sw.js` and change `gamebook-v2` to `gamebook-v3` (and so on) so phones pick up the new version.
+**c. Turn on sign-in**
+1. **Build → Authentication → Get started → Sign-in method**.
+2. Enable **Google** (pick your email as the support email) and Save.
+3. Also enable **Email/Password**. This is a backup way to sign in if Google sign-in misbehaves in the iPhone Home Screen app.
+4. Open **Settings → Authorized domains → Add domain** and add `YOUR-USERNAME.github.io` (just that part, no `https://` and no path).
+
+**d. Get your app settings**
+1. Click the gear icon, then **Project settings**. Scroll to **Your apps** and click the web icon `</>`.
+2. Give it a nickname like `Game Book` and register it (skip Firebase Hosting).
+3. You'll see a block of settings called `firebaseConfig`. Keep that page open.
+
+**e. Paste the settings into the app**
+1. In your GitHub repository, open **`firebase-config.js`** and click the pencil icon (Edit).
+2. Replace the four `PASTE_...` values with the `apiKey`, `authDomain`, `projectId` and `appId` from Firebase. Keep the quotes.
+3. Commit the change.
+
+**f. Lock the database to the people you approve**
+1. In Firebase: **Firestore Database → Rules**.
+2. Replace everything with the contents of **`firestore.rules`**.
+3. Change `you@gmail.com` to the Google address you'll sign in with (lowercase). Click **Publish**.
+
+**g. Sign in**
+1. Open the app, go to the **Sync** tab, and tap **Sign in with Google**.
+2. Your existing games are uploaded automatically. Do the same on your phone and computer, and they stay in sync.
+
+If the app still shows the old version, close it fully and open it again. The second launch picks up updates.
+
+## Adding other people later
+
+- **Can edit**: add their Google email to the `isEditor` list in the rules (inside the brackets, separated by commas, in quotes) and Publish.
+- **Can only view**: add their email to the `isViewer` list instead.
+- They open the same address, tap **Sync**, and sign in with that Google account.
+
+## How sync behaves
+
+- The app always works without signal. Changes made offline are sent when you're back online.
+- If two people change the same game at the same moment, the most recent save wins. Notes are stored separately, so two people adding notes never overwrite each other.
+- Deleting a game or category deletes it for everyone.
+- The first time a device signs in, its local games are merged with what's already online (nothing is lost).
+
+## Using the app
+
+- **Games**: browse by category and subcategory. Search covers names, descriptions and notes.
+- **New**: add a game. Only the name is required.
+- **Open a game** to read it and add dated notes. **Edit** is at the top right. In Edit, **Leads to** connects it to the games that follow.
+- **Duplicate as a new variation** and **Share as text** are at the bottom of a game.
+- **Categories**: tap a name to rename, use the arrows to reorder, add or delete.
+- **Sync**: sign in, see sync status, and save or restore a backup file. Keep making backups now and then; sync is not a backup if someone deletes something.
+
+## Troubleshooting
+
+- **"Authorized domains" error when signing in**: repeat step 3c-4.
+- **"No access for ..." message**: that email isn't in the rules yet (step 3f).
+- **Google sign-in does nothing in the Home Screen app**: use **Use email and password instead**. Create an account with the same email; Firebase emails you a link to verify it. The rules treat it the same as Google as long as the email is on your list.
+- **Making changes to the app files later**: open `sw.js` and change `gamebook-v3` to `gamebook-v4` (and so on) so phones pick up the new version.

@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// Game Book security rules.
+// Paste this into Firebase console > Firestore Database > Rules, edit the two email lists, then Publish.
+// Use lowercase email addresses. People must sign in with a verified email (Google accounts always are).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // People who can read AND change games, notes and categories.
+    function isEditor() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['you@gmail.com'];
+    }
+
+    // People who can only read. Leave the list empty if you don't need it.
+    // Example: ['coach.sam@gmail.com', 'coach.lee@gmail.com']
+    function isViewer() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [];
+    }
+
+    match /{document=**} {
+      allow read: if isEditor() || isViewer();
+      allow write: if isEditor();
+    }
+  }
+}
