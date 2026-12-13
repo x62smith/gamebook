@@ -67,7 +67,7 @@
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
       if (s && Array.isArray(s.cats) && Array.isArray(s.games)) {
-        s.games.forEach(g => { if (!Array.isArray(g.notes)) g.notes = []; });
+        s.games.forEach(g => { if (!Array.isArray(g.notes)) g.notes = []; if (!Array.isArray(g.links)) g.links = []; });
         return s;
       }
     } catch (e) { /* fall through */ }
@@ -97,7 +97,7 @@
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
   // ---------- navigation ----------
-  let view = 'library', gameId = null, editingId = null, draft = {};
+  let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [];
   let filter = { cat: null, sub: null };
   let libScroll = 0;
 
@@ -279,6 +279,8 @@
             block('Goal & scoring', g.goal), block('Coaching points & variations', g.coaching))
         : h('div', { class: 'card muted-card' }, 'No details yet. Tap Edit to add the setup, constraints and goal.'),
 
+      ...connections(g),
+
       h('div', { class: 'section-title' }, 'Changes & notes'),
       h('div', { class: 'card note-add' }, noteInput,
         h('button', { type: 'button', class: 'primary', onclick: addNote }, 'Add note')),
@@ -290,11 +292,46 @@
     );
   }
 
+  function connections(g) {
+    const out = g.links.map(getGame).filter(Boolean);
+    const into = state.games.filter(x => x.id !== g.id && x.links.includes(g.id)).sort(byName);
+    if (!out.length && !into.length) return [];
+
+    const row = t => h('button', { type: 'button', class: 'link-row', onclick: () => openGame(t.id) },
+      h('div', { class: 'lr-main' }, h('span', { class: 'lr-name' }, t.name), h('span', { class: 'crumb' }, crumb(t))),
+      h('span', { class: 'chev' }, '›'));
+
+    // Full chain of what each game leads to, with loop protection.
+    const MAX_DEPTH = 8;
+    function node(id, depth, path) {
+      const t = getGame(id);
+      if (!t) return null;
+      const loops = path.includes(id);
+      const kids = !loops && depth < MAX_DEPTH
+        ? t.links.map(l => node(l, depth + 1, path.concat(id))).filter(Boolean) : [];
+      return h('div', { class: 'flow-node' },
+        h('button', { type: 'button', class: 'flow-btn' + (loops ? ' cyc' : ''), onclick: () => openGame(id) },
+          h('span', { class: 'arrow' }, '→'), h('span', null, t.name, loops ? ' (loops back)' : '')),
+        kids.length ? h('div', { class: 'flow-kids' }, kids) : null);
+    }
+
+    const parts = [h('div', { class: 'section-title' }, 'Connections')];
+    if (into.length) parts.push(h('div', { class: 'conn-label' }, 'Comes from'), h('div', { class: 'card list' }, into.map(row)));
+    if (out.length) parts.push(h('div', { class: 'conn-label' }, 'Leads to'), h('div', { class: 'card list' }, out.map(row)));
+    if (out.some(t => t.links.length)) {
+      parts.push(h('div', { class: 'conn-label' }, 'Full flow'),
+        h('div', { class: 'card flow' },
+          h('div', { class: 'flow-root' }, g.name),
+          h('div', { class: 'flow-kids top' }, out.map(t => node(t.id, 1, [g.id])).filter(Boolean))));
+    }
+    return parts;
+  }
+
   function duplicate(g) {
     const copy = {
       id: uid(), created: Date.now(), updated: Date.now(), notes: [],
       name: g.name + ' (copy)', cat: g.cat, sub: g.sub,
-      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching
+      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice()
     };
     state.games.push(copy); save();
     toast('Duplicated');
@@ -308,6 +345,7 @@
     sec('Constraints & rules', g.constraints);
     sec('Goal & scoring', g.goal);
     sec('Coaching points & variations', g.coaching);
+    sec('Leads to', g.links.map(getGame).filter(Boolean).map(t => t.name).join(', '));
     if (withNotes && g.notes.length) {
       parts.push('', 'NOTES');
       g.notes.slice().sort((a, b) => a.ts - b.ts).forEach(n => parts.push(`- ${fmtDay(n.date)}: ${n.text}`));
@@ -348,6 +386,35 @@
   }
   $('#fCat').addEventListener('change', () => fillSub(null));
 
+  function renderLinkEditor() {
+    editLinks = editLinks.filter(id => getGame(id));
+    $('#linkChips').replaceChildren(...editLinks.map(id => {
+      const t = getGame(id);
+      return h('span', { class: 'link-chip' }, t.name,
+        h('button', {
+          type: 'button', 'aria-label': `Remove ${t.name}`,
+          onclick: () => { editLinks = editLinks.filter(x => x !== id); renderLinkEditor(); }
+        }, '×'));
+    }));
+    const sel = $('#fLinkAdd');
+    const avail = state.games.filter(g => g.id !== editingId && !editLinks.includes(g.id));
+    const others = state.games.length - (editingId ? 1 : 0);
+    sel.replaceChildren(h('option', { value: '' },
+      avail.length ? 'Add a connection…' : others ? 'All games connected' : 'Save more games to connect them'));
+    [...state.cats.map(c => [c.name, c.id]), ['Other', NONE]].forEach(([label, cid]) => {
+      const items = avail.filter(g => gcat(g) === cid).sort(byName);
+      if (!items.length) return;
+      const og = h('optgroup', { label });
+      items.forEach(g => og.append(h('option', { value: g.id }, g.name)));
+      sel.append(og);
+    });
+    sel.value = '';
+    sel.disabled = !avail.length;
+  }
+  $('#fLinkAdd').addEventListener('change', e => {
+    if (e.target.value) { editLinks.push(e.target.value); renderLinkEditor(); }
+  });
+
   function renderEdit() {
     const g = editingId ? getGame(editingId) : draft;
     if (editingId && !g) return go('library');
@@ -357,6 +424,8 @@
     $('#fGoal').value = g.goal || '';
     $('#fCoach').value = g.coaching || '';
     fillCat(g.cat, g.sub);
+    editLinks = (g.links || []).slice();
+    renderLinkEditor();
     $('#deleteBtn').hidden = !editingId;
     $('#saveBtn').textContent = editingId ? 'Save changes' : 'Save game';
     ['#fDesc', '#fCons', '#fGoal', '#fCoach'].forEach(s => autosize($(s)));
@@ -371,7 +440,8 @@
       desc: clean($('#fDesc').value.trim()),
       constraints: clean($('#fCons').value.trim()),
       goal: clean($('#fGoal').value.trim()),
-      coaching: clean($('#fCoach').value.trim())
+      coaching: clean($('#fCoach').value.trim()),
+      links: editLinks.filter(id => getGame(id) && id !== editingId)
     };
     if (!data.name) { toast('Give the game a name'); $('#fName').focus(); return; }
     if (editingId) {
@@ -393,6 +463,7 @@
     const g = getGame(editingId);
     if (!g || !confirm(`Delete "${g.name}" and its notes? This can't be undone.`)) return;
     state.games = state.games.filter(x => x.id !== g.id);
+    state.games.forEach(x => { x.links = x.links.filter(id => id !== g.id); });
     save(); editingId = null; gameId = null;
     toast('Game deleted');
     go('library');
@@ -525,6 +596,7 @@
       id: String(b.id), name: String(b.name),
       cat: b.cat || null, sub: b.sub || null,
       desc: clean(b.desc), constraints: clean(b.constraints), goal: clean(b.goal), coaching: clean(b.coaching),
+      links: (Array.isArray(b.links) ? b.links : []).filter(Boolean).map(String),
       created: Number(b.created) || Date.now(), updated: Number(b.updated) || Number(b.created) || 0,
       notes: (Array.isArray(b.notes) ? b.notes : []).filter(n => n && n.text).map(n => ({
         id: String(n.id || uid()), ts: Number(n.ts) || 0, date: /^\d{4}-\d{2}-\d{2}$/.test(n.date) ? n.date : todayISO(), text: String(n.text)
