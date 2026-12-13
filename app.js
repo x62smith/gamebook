@@ -293,14 +293,93 @@
     );
   }
 
+  // ---------- game picker: a checklist sheet for choosing several games at once ----------
+  function pickGames({ title, selected, exclude }) {
+    return new Promise(resolve => {
+      const sheet = $('#picker'), list = $('#pickList'), search = $('#pickSearch');
+      const pool = state.games.filter(g => !exclude.includes(g.id));
+      const chosen = new Set(selected.filter(id => pool.some(g => g.id === id)));
+      $('#pickTitle').textContent = title;
+      search.value = '';
+
+      function updateDone() { $('#pickDone').textContent = chosen.size ? `Done (${chosen.size})` : 'Done'; }
+      function finish(result) {
+        sheet.hidden = true;
+        document.body.classList.remove('noscroll');
+        $('#pickDone').onclick = $('#pickCancel').onclick = search.oninput = null;
+        resolve(result);
+      }
+      function row(g) {
+        const check = h('span', { class: 'check' });
+        const btn = h('button', { type: 'button', class: 'pick-row' }, check,
+          h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, g.name), h('span', { class: 'crumb' }, crumb(g))));
+        const paint = () => { const on = chosen.has(g.id); btn.classList.toggle('on', on); check.textContent = on ? '✓' : ''; };
+        btn.addEventListener('click', () => { chosen.has(g.id) ? chosen.delete(g.id) : chosen.add(g.id); paint(); updateDone(); });
+        paint();
+        return btn;
+      }
+      function draw() {
+        const q = search.value.trim().toLowerCase();
+        list.replaceChildren();
+        if (!pool.length) { list.append(empty('No other games yet', 'Save more games first, then connect them.')); return; }
+        let any = false;
+        [...state.cats.map(c => [c.name, c.id]), ['Other', NONE]].forEach(([label, cid]) => {
+          const items = pool.filter(g => gcat(g) === cid && (!q || `${g.name} ${crumb(g)}`.toLowerCase().includes(q))).sort(byName);
+          if (!items.length) return;
+          any = true;
+          list.append(h('div', { class: 'group-head' }, h('span', null, label)));
+          items.forEach(g => list.append(row(g)));
+        });
+        if (!any) list.append(empty('No matches', 'Try a different search.'));
+      }
+
+      $('#pickDone').onclick = () => finish([...chosen]);
+      $('#pickCancel').onclick = () => finish(null);
+      search.oninput = draw;
+      updateDone(); draw();
+      sheet.hidden = false;
+      document.body.classList.add('noscroll');
+      $('.sheet-body').scrollTop = 0;
+    });
+  }
+
+  async function chooseLeadsTo(g) {
+    const res = await pickGames({ title: 'Leads to', selected: g.links, exclude: [g.id] });
+    if (!res) return;
+    g.links = res; g.updated = Date.now();
+    save(); const y = window.scrollY; renderDetail(); window.scrollTo(0, y);
+    toast('Connections updated');
+  }
+  async function chooseComesFrom(g) {
+    const cur = state.games.filter(x => x.id !== g.id && x.links.includes(g.id)).map(x => x.id);
+    const res = await pickGames({ title: 'Games that lead here', selected: cur, exclude: [g.id] });
+    if (!res) return;
+    state.games.forEach(x => {
+      if (x.id === g.id) return;
+      const has = x.links.includes(g.id), want = res.includes(x.id);
+      if (want && !has) { x.links.push(g.id); x.updated = Date.now(); }
+      if (!want && has) { x.links = x.links.filter(id => id !== g.id); x.updated = Date.now(); }
+    });
+    save(); const y = window.scrollY; renderDetail(); window.scrollTo(0, y);
+    toast('Connections updated');
+  }
+
   function connections(g) {
     const out = g.links.map(getGame).filter(Boolean);
     const into = state.games.filter(x => x.id !== g.id && x.links.includes(g.id)).sort(byName);
-    if (!out.length && !into.length) return [];
 
-    const row = t => h('button', { type: 'button', class: 'link-row', onclick: () => openGame(t.id) },
-      h('div', { class: 'lr-main' }, h('span', { class: 'lr-name' }, t.name), h('span', { class: 'crumb' }, crumb(t))),
-      h('span', { class: 'chev' }, '›'));
+    const row = (t, remove) => h('div', { class: 'link-row' },
+      h('button', { type: 'button', class: 'lr-open', onclick: () => openGame(t.id) },
+        h('div', { class: 'lr-main' }, h('span', { class: 'lr-name' }, t.name), h('span', { class: 'crumb' }, crumb(t))),
+        h('span', { class: 'chev' }, '›')),
+      h('button', {
+        type: 'button', class: 'icon-btn', 'aria-label': `Remove connection to ${t.name}`,
+        onclick: () => { remove(); save(); const y = window.scrollY; renderDetail(); window.scrollTo(0, y); toast('Connection removed'); }
+      }, '×'));
+
+    const head = (label, btnText, fn) => h('div', { class: 'conn-head' },
+      h('span', null, label), h('button', { type: 'button', class: 'link', onclick: fn }, btnText));
+    const block = (items, none) => items.length ? h('div', { class: 'card list' }, items) : h('div', { class: 'conn-none' }, none);
 
     // Full chain of what each game leads to, with loop protection.
     const MAX_DEPTH = 8;
@@ -316,9 +395,13 @@
         kids.length ? h('div', { class: 'flow-kids' }, kids) : null);
     }
 
-    const parts = [h('div', { class: 'section-title' }, 'Connections')];
-    if (into.length) parts.push(h('div', { class: 'conn-label' }, 'Comes from'), h('div', { class: 'card list' }, into.map(row)));
-    if (out.length) parts.push(h('div', { class: 'conn-label' }, 'Leads to'), h('div', { class: 'card list' }, out.map(row)));
+    const parts = [
+      h('div', { class: 'section-title' }, 'Connections'),
+      head('Leads to', out.length ? 'Choose games' : '+ Choose games', () => chooseLeadsTo(g)),
+      block(out.map(t => row(t, () => { g.links = g.links.filter(id => id !== t.id); g.updated = Date.now(); })), 'Not connected to any next game yet.'),
+      head('Comes from', into.length ? 'Choose games' : '+ Choose games', () => chooseComesFrom(g)),
+      block(into.map(t => row(t, () => { t.links = t.links.filter(id => id !== g.id); t.updated = Date.now(); })), 'No game leads here yet.')
+    ];
     if (out.some(t => t.links.length)) {
       parts.push(h('div', { class: 'conn-label' }, 'Full flow'),
         h('div', { class: 'card flow' },
@@ -388,7 +471,7 @@
   $('#fCat').addEventListener('change', () => fillSub(null));
 
   function renderLinkEditor() {
-    editLinks = editLinks.filter(id => getGame(id));
+    editLinks = editLinks.filter(id => getGame(id) && id !== editingId);
     $('#linkChips').replaceChildren(...editLinks.map(id => {
       const t = getGame(id);
       return h('span', { class: 'link-chip' }, t.name,
@@ -397,23 +480,14 @@
           onclick: () => { editLinks = editLinks.filter(x => x !== id); renderLinkEditor(); }
         }, '×'));
     }));
-    const sel = $('#fLinkAdd');
-    const avail = state.games.filter(g => g.id !== editingId && !editLinks.includes(g.id));
     const others = state.games.length - (editingId ? 1 : 0);
-    sel.replaceChildren(h('option', { value: '' },
-      avail.length ? 'Add a connection…' : others ? 'All games connected' : 'Save more games to connect them'));
-    [...state.cats.map(c => [c.name, c.id]), ['Other', NONE]].forEach(([label, cid]) => {
-      const items = avail.filter(g => gcat(g) === cid).sort(byName);
-      if (!items.length) return;
-      const og = h('optgroup', { label });
-      items.forEach(g => og.append(h('option', { value: g.id }, g.name)));
-      sel.append(og);
-    });
-    sel.value = '';
-    sel.disabled = !avail.length;
+    const btn = $('#linkPick');
+    btn.textContent = !others ? 'Save more games to connect them' : editLinks.length ? 'Change connections…' : 'Choose games…';
+    btn.disabled = !others;
   }
-  $('#fLinkAdd').addEventListener('change', e => {
-    if (e.target.value) { editLinks.push(e.target.value); renderLinkEditor(); }
+  $('#linkPick').addEventListener('click', async () => {
+    const res = await pickGames({ title: 'Leads to', selected: editLinks, exclude: editingId ? [editingId] : [] });
+    if (res) { editLinks = res; renderLinkEditor(); }
   });
 
   function renderEdit() {

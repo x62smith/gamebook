@@ -72,7 +72,7 @@
       <div class="field">
         <span>Leads to <em>optional</em></span>
         <div class="link-chips" id="linkChips"></div>
-        <select id="fLinkAdd" aria-label="Add a connection"></select>
+        <button type="button" class="secondary" id="linkPick">Choose games…</button>
       </div>
 
       <button type="submit" class="primary" id="saveBtn">Save game</button>
@@ -136,6 +136,18 @@
     <span>Sync</span>
   </button>
 </nav>
+
+<div class="sheet" id="picker" hidden>
+  <div class="sheet-head">
+    <button type="button" class="top-btn" id="pickCancel">Cancel</button>
+    <h2 id="pickTitle">Choose games</h2>
+    <button type="button" class="top-btn right" id="pickDone">Done</button>
+  </div>
+  <div class="sheet-body">
+    <input type="search" id="pickSearch" placeholder="Search games">
+    <div id="pickList"></div>
+  </div>
+</div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="firebase-config.js"></script>

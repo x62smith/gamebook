@@ -73,7 +73,7 @@ If the app still shows the old version, close it fully and open it again. The se
 
 - **Games**: browse by category and subcategory. Search covers names, descriptions and notes.
 - **New**: add a game. Only the name is required.
-- **Open a game** to read it and add dated notes. **Edit** is at the top right. In Edit, **Leads to** connects it to the games that follow.
+- **Open a game** to read it and add dated notes. **Edit** is at the top right. On a game's page, **Connections** lets you tick the games it **leads to** and the games that **lead here**. Tap **Choose games**, tick as many as you like, then **Done**.
 - **Duplicate as a new variation** and **Share as text** are at the bottom of a game.
 - **Categories**: tap a name to rename, use the arrows to reorder, add or delete.
 - **Sync**: sign in, see sync status, and save or restore a backup file. Keep making backups now and then; sync is not a backup if someone deletes something.
@@ -83,4 +83,4 @@ If the app still shows the old version, close it fully and open it again. The se
 - **"Authorized domains" error when signing in**: repeat step 3c-4.
 - **"No access for ..." message**: that email isn't in the rules yet (step 3f).
 - **Google sign-in does nothing in the Home Screen app**: use **Use email and password instead**. Create an account with the same email; Firebase emails you a link to verify it. The rules treat it the same as Google as long as the email is on your list.
-- **Making changes to the app files later**: open `sw.js` and change `gamebook-v3` to `gamebook-v4` (and so on) so phones pick up the new version.
+- **Making changes to the app files later**: open `sw.js` and change `gamebook-v4` to `gamebook-v5` (and so on) so phones pick up the new version.
