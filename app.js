@@ -98,7 +98,7 @@
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
   // ---------- navigation ----------
-  let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [];
+  let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [], editFrom = [];
   let filter = { cat: null, sub: null };
   let libScroll = 0;
 
@@ -381,20 +381,6 @@
       h('span', null, label), h('button', { type: 'button', class: 'link', onclick: fn }, btnText));
     const block = (items, none, tone) => items.length ? h('div', { class: 'card list conn-' + tone }, items) : h('div', { class: 'conn-none' }, none);
 
-    // Full chain of what each game leads to, with loop protection.
-    const MAX_DEPTH = 8;
-    function node(id, depth, path) {
-      const t = getGame(id);
-      if (!t) return null;
-      const loops = path.includes(id);
-      const kids = !loops && depth < MAX_DEPTH
-        ? t.links.map(l => node(l, depth + 1, path.concat(id))).filter(Boolean) : [];
-      return h('div', { class: 'flow-node' },
-        h('button', { type: 'button', class: 'flow-btn' + (loops ? ' cyc' : ''), onclick: () => openGame(id) },
-          h('span', { class: 'arrow' }, '→'), h('span', null, t.name, loops ? ' (loops back)' : '')),
-        kids.length ? h('div', { class: 'flow-kids' }, kids) : null);
-    }
-
     const parts = [
       h('div', { class: 'section-title' }, 'Connections'),
       head('Leads to', out.length ? 'Choose games' : '+ Choose games', () => chooseLeadsTo(g), 'out'),
@@ -402,12 +388,6 @@
       head('Comes from', into.length ? 'Choose games' : '+ Choose games', () => chooseComesFrom(g), 'in'),
       block(into.map(t => row(t, () => { t.links = t.links.filter(id => id !== g.id); t.updated = Date.now(); })), 'No game leads here yet.', 'in')
     ];
-    if (out.some(t => t.links.length)) {
-      parts.push(h('div', { class: 'conn-label' }, 'Full flow'),
-        h('div', { class: 'card flow' },
-          h('div', { class: 'flow-root' }, g.name),
-          h('div', { class: 'flow-kids top' }, out.map(t => node(t.id, 1, [g.id])).filter(Boolean))));
-    }
     return parts;
   }
 
@@ -470,24 +450,31 @@
   }
   $('#fCat').addEventListener('change', () => fillSub(null));
 
+  function chipsFor(ids, tone, remove) {
+    return ids.map(id => {
+      const t = getGame(id);
+      return h('span', { class: 'link-chip ' + tone }, t.name,
+        h('button', { type: 'button', 'aria-label': `Remove ${t.name}`, onclick: () => remove(id) }, '×'));
+    });
+  }
   function renderLinkEditor() {
     editLinks = editLinks.filter(id => getGame(id) && id !== editingId);
-    $('#linkChips').replaceChildren(...editLinks.map(id => {
-      const t = getGame(id);
-      return h('span', { class: 'link-chip' }, t.name,
-        h('button', {
-          type: 'button', 'aria-label': `Remove ${t.name}`,
-          onclick: () => { editLinks = editLinks.filter(x => x !== id); renderLinkEditor(); }
-        }, '×'));
-    }));
+    editFrom = editFrom.filter(id => getGame(id) && id !== editingId);
+    $('#linkChips').replaceChildren(...chipsFor(editLinks, 'out', id => { editLinks = editLinks.filter(x => x !== id); renderLinkEditor(); }));
+    $('#fromChips').replaceChildren(...chipsFor(editFrom, 'in', id => { editFrom = editFrom.filter(x => x !== id); renderLinkEditor(); }));
     const others = state.games.length - (editingId ? 1 : 0);
-    const btn = $('#linkPick');
-    btn.textContent = !others ? 'Save more games to connect them' : editLinks.length ? 'Change connections…' : 'Choose games…';
-    btn.disabled = !others;
+    const label = (list, none) => !others ? 'Save more games to connect them' : list.length ? 'Change connections…' : none;
+    $('#linkPick').textContent = label(editLinks, 'Choose games…');
+    $('#fromPick').textContent = label(editFrom, 'Choose games…');
+    $('#linkPick').disabled = $('#fromPick').disabled = !others;
   }
   $('#linkPick').addEventListener('click', async () => {
     const res = await pickGames({ title: 'Leads to', selected: editLinks, exclude: editingId ? [editingId] : [] });
     if (res) { editLinks = res; renderLinkEditor(); }
+  });
+  $('#fromPick').addEventListener('click', async () => {
+    const res = await pickGames({ title: 'Games that lead here', selected: editFrom, exclude: editingId ? [editingId] : [] });
+    if (res) { editFrom = res; renderLinkEditor(); }
   });
 
   function renderEdit() {
@@ -500,6 +487,9 @@
     $('#fCoach').value = g.coaching || '';
     fillCat(g.cat, g.sub);
     editLinks = (g.links || []).slice();
+    editFrom = editingId
+      ? state.games.filter(x => x.id !== editingId && x.links.includes(editingId)).map(x => x.id)
+      : [];
     renderLinkEditor();
     $('#deleteBtn').hidden = !editingId;
     $('#saveBtn').textContent = editingId ? 'Save changes' : 'Save game';
@@ -531,6 +521,14 @@
       state.games.push(g);
       gameId = g.id;
     }
+    // "Comes from": make each ticked game lead here, and un-link any that were unticked.
+    const want = new Set(editFrom.filter(id => getGame(id) && id !== gameId));
+    state.games.forEach(x => {
+      if (x.id === gameId) return;
+      const has = x.links.includes(gameId), wants = want.has(x.id);
+      if (wants && !has) { x.links.push(gameId); x.updated = Date.now(); }
+      if (!wants && has) { x.links = x.links.filter(i => i !== gameId); x.updated = Date.now(); }
+    });
     save();
     document.activeElement && document.activeElement.blur();
     toast('Saved');

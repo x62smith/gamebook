@@ -84,4 +84,4 @@ If the app still shows the old version, close it fully and open it again. The se
 - **"Authorized domains" error when signing in**: repeat step 3c-4.
 - **"No access for ..." message**: that email isn't in the rules yet (step 3f).
 - **Google sign-in does nothing in the Home Screen app**: use **Use email and password instead**. Create an account with the same email; Firebase emails you a link to verify it. The rules treat it the same as Google as long as the email is on your list.
-- **Making changes to the app files later**: open `sw.js` and change `gamebook-v6` to `gamebook-v7` (and so on) so phones pick up the new version.
+- **Making changes to the app files later**: open `sw.js` and change `gamebook-v8` to `gamebook-v9` (and so on) so phones pick up the new version.
