@@ -430,3 +430,7 @@ input::-webkit-date-and-time-value { text-align: left; }
 .card.techs .cat-row { padding-left: 14px; }
 .card.techs .cat-row:last-child { border-bottom: 0; }
 #addTechForm { margin-top: 14px; }
+
+/* Coaches */
+.chips.scope { margin: 14px 0 2px; }
+.coach-line { color: var(--muted); font-size: 14px; margin: -2px 0 2px; }

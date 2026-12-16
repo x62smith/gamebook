@@ -83,7 +83,7 @@ if (configured) {
     cb = Object.assign(cb, callbacks);
     onAuthStateChanged(auth, user => {
       stop();
-      cb.onAuth(user ? { uid: user.uid, email: user.email, verified: user.emailVerified } : null);
+      cb.onAuth(user ? { uid: user.uid, email: user.email, name: user.displayName || "", verified: user.emailVerified } : null);
       if (user && user.emailVerified) start();
     });
   };
@@ -104,7 +104,7 @@ if (configured) {
     await u.reload();
     await u.getIdToken(true);
     if (u.emailVerified) {
-      cb.onAuth({ uid: u.uid, email: u.email, verified: true });
+      cb.onAuth({ uid: u.uid, email: u.email, name: u.displayName || "", verified: true });
       start();
     }
     return u.emailVerified;

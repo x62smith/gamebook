@@ -21,9 +21,22 @@ service cloud.firestore {
         && request.auth.token.email in [];
     }
 
-    match /{document=**} {
-      allow read: if isEditor() || isViewer();
-      allow write: if isEditor();
+    function canRead() { return isEditor() || isViewer(); }
+
+    // The shared library: every editor can change it.
+    match /games/{id}      { allow read: if canRead(); allow write: if isEditor(); }
+    match /notes/{id}      { allow read: if canRead(); allow write: if isEditor(); }
+    match /meta/{id}       { allow read: if canRead(); allow write: if isEditor(); }
+    match /techniques/{id} { allow read: if canRead(); allow write: if isEditor(); }
+
+    // Class plans: everyone can see them, only the coach who planned a class can change or delete it.
+    // (A class with no coach yet, from before this rule, can be claimed by the first editor who saves it.)
+    match /classes/{id} {
+      allow read: if canRead();
+      allow create: if isEditor() && request.resource.data.owner == request.auth.uid;
+      allow update: if isEditor() && resource.data.get('owner', '') in ['', request.auth.uid]
+                    && request.resource.data.owner == request.auth.uid;
+      allow delete: if isEditor() && resource.data.get('owner', '') in ['', request.auth.uid];
     }
   }
 }

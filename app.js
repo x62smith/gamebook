@@ -65,6 +65,7 @@
   });
   const canonClass = (id, d) => ({
     id: String(id), date: str(d.date), start: str(d.start), title: str(d.title),
+    owner: str(d.owner), ownerName: str(d.ownerName),
     blocks: arr(d.blocks).filter(b => b && typeof b === 'object').map(canonBlock),
     notes: str(d.notes), created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
@@ -749,6 +750,25 @@
   });
 
   // ---------- classes ----------
+  // Each class belongs to the coach who planned it (owner = their sign-in id). Only they can change it.
+  // "me" is remembered so this still works while signed out or offline.
+  const ME_KEY = 'gamebook.me';
+  let me = (() => { try { return JSON.parse(localStorage.getItem(ME_KEY)) || null; } catch (e) { return null; } })();
+  const myId = () => (me ? me.uid : '');
+  const isMine = c => !c.owner || c.owner === myId();
+  const SCOPE_KEY = 'gamebook.classScope';
+  let classScope = localStorage.getItem(SCOPE_KEY) === 'all' ? 'all' : 'mine';
+  function setMe(u) {
+    me = { uid: u.uid, name: tidy(u.name) || str(u.email).split('@')[0] || 'Coach' };
+    try { localStorage.setItem(ME_KEY, JSON.stringify(me)); } catch (e) { /* ignore */ }
+  }
+  // Classes made before coaches were tracked (or while never signed in) become this coach's.
+  function claimClasses() {
+    if (!me) return 0;
+    let n = 0;
+    state.classes.forEach(c => { if (!c.owner) { c.owner = me.uid; c.ownerName = me.name; c.updated = Date.now(); n++; } });
+    return n;
+  }
   const DEFAULT_BLOCKS = [['Warm-up', 10], ['Technique', 20], ['Games', 20], ['Live rounds', 10]];
   const newBlock = (label, minutes) => ({ id: uid(), label: label || '', minutes: minutes || 0, techs: [], games: [], text: '' });
   const totalMin = c => c.blocks.reduce((n, b) => n + (Number(b.minutes) || 0), 0);
@@ -805,6 +825,7 @@
   function editClass(id) {
     const c = getClass(id);
     if (!c) return;
+    if (!isMine(c)) return toast(`Only ${c.ownerName || 'the coach who planned it'} can change this class`);
     classEditing = id;
     cdraft = cloneClass(c);
     cdraftStart = JSON.stringify(cdraft);
@@ -819,7 +840,8 @@
   }
   function deleteClass(id) {
     const c = getClass(id);
-    if (!c || !confirm(`Delete the class plan for ${fmtLong(c.date)}? This can't be undone.`)) return;
+    if (!c || !isMine(c)) return;
+    if (!confirm(`Delete the class plan for ${fmtLong(c.date)}? This can't be undone.`)) return;
     state.classes = state.classes.filter(x => x.id !== id);
     save();
     cdraft = null; classEditing = null; classId = null;
@@ -838,18 +860,24 @@
         h('span', { class: 'm' }, dt ? dt.toLocaleDateString(undefined, { month: 'short' }) : '')),
       h('div', { class: 'cc-main' },
         h('span', { class: 'cc-name' }, c.title || 'Class'),
-        h('span', { class: 'cc-sub' }, [fmtTime(c.start), classSummary(c)].filter(Boolean).join(' · '))),
+        h('span', { class: 'cc-sub' }, [!isMine(c) && (c.ownerName || 'Another coach'), fmtTime(c.start), classSummary(c)].filter(Boolean).join(' · '))),
       h('span', { class: 'chev' }, '›'));
   }
 
   function renderClasses() {
     const today = todayISO();
     const order = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.created - b.created;
-    const upcoming = state.classes.filter(c => c.date >= today).sort(order);
-    const past = state.classes.filter(c => c.date < today).sort((a, b) => order(b, a));
+    const others = state.classes.some(c => !isMine(c));
+    const scope = others && classScope === 'all' ? state.classes : state.classes.filter(isMine);
+    const upcoming = scope.filter(c => c.date >= today).sort(order);
+    const past = scope.filter(c => c.date < today).sort((a, b) => order(b, a));
+    const setScope = v => { classScope = v; try { localStorage.setItem(SCOPE_KEY, v); } catch (e) { /* ignore */ } renderClasses(); };
     const head = (label, n) => h('div', { class: 'group-head' }, h('span', null, label), n ? h('span', { class: 'c' }, n) : null);
     fill($('#classList'),
       h('button', { type: 'button', class: 'primary plan-btn', onclick: () => startClass() }, '+ Plan a class'),
+      others ? h('div', { class: 'chips scope' },
+        chip('My classes', classScope !== 'all', () => setScope('mine')),
+        chip('All coaches', classScope === 'all', () => setScope('all'))) : null,
       head('Upcoming', upcoming.length),
       ...(upcoming.length ? upcoming.map(classCard) : [h('div', { class: 'conn-none' }, 'Nothing planned yet. Tap Plan a class to build one.')]),
       past.length ? head('Past', past.length) : null,
@@ -883,6 +911,8 @@
   function renderClass() {
     const c = getClass(classId);
     if (!c) return go('classes');
+    const mine = isMine(c);
+    $('#topAction').hidden = !mine; // only the coach who planned it can edit
     const times = blockTimes(c);
     const notes = h('textarea', { id: 'classNotes', rows: '3', placeholder: 'How did it go? What would you change next time?' });
     notes.value = c.notes;
@@ -900,17 +930,19 @@
     fill($('#classBody'),
       h('div', { class: 'crumb big' }, [fmtLong(c.date), fmtTime(c.start)].filter(Boolean).join(' · ')),
       h('h2', { class: 'gname' }, c.title || 'Class'),
+      mine ? null : h('div', { class: 'coach-line' }, `Planned by ${c.ownerName || 'another coach'}`),
       h('div', { class: 'meta' }, classSummary(c)),
       ...(c.blocks.length
         ? c.blocks.map((b, i) => blockCard(b, times[i]))
         : [h('div', { class: 'card muted-card' }, 'No blocks yet. Tap Edit to plan this class.')]),
-      h('div', { class: 'section-title' }, 'After class notes'),
-      h('div', { class: 'card note-add' }, notes, h('button', { type: 'button', class: 'primary', onclick: saveNotes }, 'Save notes')),
+      mine || c.notes ? h('div', { class: 'section-title' }, 'After class notes') : null,
+      mine ? h('div', { class: 'card note-add' }, notes, h('button', { type: 'button', class: 'primary', onclick: saveNotes }, 'Save notes'))
+        : c.notes ? h('div', { class: 'card' }, h('div', { class: 'text' }, c.notes)) : null,
       h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'secondary', onclick: () => copyClass(c) }, 'Copy to a new class'),
+        h('button', { type: 'button', class: 'secondary', onclick: () => copyClass(c) }, mine ? 'Copy to a new class' : 'Copy to my classes'),
         h('button', { type: 'button', class: 'secondary', onclick: () => shareText(c.title || 'Class plan', classToText(c)) }, 'Share as text'),
-        h('button', { type: 'button', class: 'danger-link', onclick: () => deleteClass(c.id) }, 'Delete this class')));
-    autosize(notes);
+        mine ? h('button', { type: 'button', class: 'danger-link', onclick: () => deleteClass(c.id) }, 'Delete this class') : null));
+    if (mine) autosize(notes);
   }
 
   function classToText(c) {
@@ -1031,10 +1063,13 @@
         cdraft = null; classEditing = null;
         return go('classes');
       }
+      if (!isMine(ex)) { toast('Only the coach who planned this class can change it'); return; }
+      if (me) Object.assign(data, { owner: me.uid, ownerName: me.name });
       Object.assign(ex, data);
       classId = ex.id;
     } else {
-      const nc = canonClass(c.id, Object.assign({ notes: '', created: Date.now() }, data));
+      const nc = canonClass(c.id, Object.assign({ notes: '', created: Date.now() }, data,
+        { owner: myId(), ownerName: me ? me.name : '' }));
       state.classes.push(nc);
       classId = nc.id;
     }
@@ -1129,7 +1164,7 @@
         if (!v || v === old) { input.value = old; return; }
         if (state.techniques.some(x => x.id !== t.id && sameName(x.name, v))) { input.value = old; return toast('Already in the list'); }
         t.name = v;
-        state.classes.forEach(c => {
+        state.classes.filter(isMine).forEach(c => {
           let hit = false;
           c.blocks.forEach(b => { b.techs = b.techs.map(x => (sameName(x, old) ? (hit = true, v) : x)); });
           if (hit) c.updated = Date.now();
@@ -1245,6 +1280,7 @@
       arr(data.classes).forEach(bc => {
         if (!bc || !bc.id) return;
         const c = canonClass(bc.id, bc), lc = getClass(c.id);
+        if (!isMine(c) || (lc && !isMine(lc))) return; // other coaches' classes come from sync, not backups
         if (!lc) { state.classes.push(c); nClasses++; }
         else if (c.updated > lc.updated) { Object.assign(lc, c); nClasses++; }
       });
@@ -1429,7 +1465,9 @@
     sync.pending = r.pending;
     sync.fromServer = r.fromServer;
     let incoming = remote;
+    const firstReady = !sync.ready;
     if (!sync.ready) {
+      claimClasses(); // so classes made on this device go up already marked as this coach's
       const migrated = localStorage.getItem(migratedKey()) === '1';
       const dirty = localStorage.getItem(DIRTY_KEY) === '1';
       if (!migrated && !r.fromServer) { refreshSyncUI(); return; } // first time: wait for the real server copy
@@ -1444,10 +1482,12 @@
     }
     sync.base = incoming;
     applyIncoming(incoming);
+    if (firstReady && claimClasses()) { save(); rerenderAfterRemote(); }
     refreshSyncUI();
   }
 
   function onAuth(u) {
+    if (u && u.verified) setMe(u);
     sync.user = u; sync.ready = false; sync.base = null; sync.pending = false; sync.fromServer = false;
     sync.busy = false;
     sync.status = !u ? 'signedout' : u.verified ? 'connecting' : 'unverified';

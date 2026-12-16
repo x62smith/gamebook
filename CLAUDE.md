@@ -17,7 +17,7 @@ cd tools/sync-src && npm install && npx esbuild sync.js --bundle --minify --form
 ## Data
 - Local: localStorage key `gamebook.v1`.
 - Cloud: Firebase Auth (Google popup + email/password fallback; Google popup inside iOS Home Screen PWA is risky) and Firestore, Spark plan, `(default)` db, project `bjj-game-book`.
-- Firestore: games/{id} {id,name,cat,sub,level,desc,constraints,goal,coaching,links,created,updated}; notes/{id} {gameId,text,date,ts}; meta/cats {cats:[{id,name,subs:[{id,name}]}]}; classes/{id} {id,date,start,title,blocks:[{id,label,minutes,techs:[names],games:[ids],text}],notes,created,updated}; techniques/{id} {id,name,created}.
+- Firestore: games/{id} {id,name,cat,sub,level,desc,constraints,goal,coaching,links,created,updated}; notes/{id} {gameId,text,date,ts}; meta/cats {cats:[{id,name,subs:[{id,name}]}]}; classes/{id} {id,date,start,title,owner(uid),ownerName,blocks:[{id,label,minutes,techs:[names],games:[ids],text}],notes,created,updated}; techniques/{id} {id,name,created}.
 - Sync = local-first. save() -> pushChanges() diffs flatten(state) vs sync.base, writes via Sync.write(upserts, deletes). Remote snapshots -> onRemote -> mergeDocs (first sync or dirty) -> applyIncoming -> rerenderAfterRemote. No pushes until first snapshot (mass-delete protection). Category list is a single doc (last write wins).
 - Rules in firestore.rules: allowlist by verified email (placeholder you@gmail.com; owner pasted theirs into Firebase console).
 
@@ -27,10 +27,11 @@ Leads to / Comes from links (gold / blue) with multi-select picker, Easy/Interme
 Files-app-style category browser home (category rows with counts, All games row, category page grouped by subcategory, quick-jump chips,
 Back/Games re-tap returns home, search scoped to category), backup/restore/export, Sync tab.
 Classes tab (class planner): dated plans with optional start time, timed blocks (default Warm-up/Technique/Games/Live rounds), techniques stored by NAME in blocks plus a reusable technique list (picker adds new names to it; renaming in the list updates classes), games picked from library, after-class notes, copy class, share as text. Unsaved class edits prompt before leaving.
+Per-coach classes: owner = signing-in uid (remembered in localStorage gamebook.me); only owner edits/deletes/writes notes; others see read-only + 'Copy to my classes'. Classes tab has My classes / All coaches chips (shown once another coach has classes). Unowned classes are claimed on first sync-ready. firestore.rules has per-collection matches; classes writes require owner == auth.uid (a denied doc fails the whole write batch, so never write other coaches' classes).
 Use fill(el, ...) not replaceChildren when kids can be null (replaceChildren renders null as the text "null").
 
 ## Service worker rule
-sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v12.
+sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v13.
 Install uses Request(cache:'reload'); revalidation uses fetch(cache:'no-cache') because GitHub Pages HTTP caching made the SW cache stale.
 
 ## Testing
