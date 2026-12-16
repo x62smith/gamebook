@@ -51,8 +51,25 @@
     if (y !== new Date().getFullYear()) o.year = 'numeric';
     return new Date(y, m - 1, d).toLocaleDateString(undefined, o);
   }
-  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const plural = (n, w, pl) => `${n} ${n === 1 ? w : (pl || w + 's')}`;
   const clean = s => String(s == null ? '' : s).replace(/\s+$/g, '');
+  const str = v => String(v == null ? '' : v);
+  const arr = v => (Array.isArray(v) ? v : []);
+  const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+  // Class plans: a date, optional start time and title, and timed blocks.
+  // Each block holds technique names, game ids and free text.
+  const canonBlock = b => ({
+    id: str(b.id), label: str(b.label), minutes: Math.max(0, Math.min(600, Number(b.minutes) || 0)),
+    techs: arr(b.techs).filter(Boolean).map(String), games: arr(b.games).filter(Boolean).map(String), text: str(b.text)
+  });
+  const canonClass = (id, d) => ({
+    id: String(id), date: str(d.date), start: str(d.start), title: str(d.title),
+    blocks: arr(d.blocks).filter(b => b && typeof b === 'object').map(canonBlock),
+    notes: str(d.notes), created: Number(d.created) || 0, updated: Number(d.updated) || 0
+  });
+  const canonTech = (id, d) => ({ id: String(id), name: str(d.name), created: Number(d.created) || 0 });
+  const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
   const empty = (title, text, btn) => h('div', { class: 'empty' }, h('b', null, title), text, btn || null);
 
   let toastTimer;
@@ -70,10 +87,12 @@
       const s = JSON.parse(localStorage.getItem(KEY));
       if (s && Array.isArray(s.cats) && Array.isArray(s.games)) {
         s.games.forEach(g => { if (!Array.isArray(g.notes)) g.notes = []; if (!Array.isArray(g.links)) g.links = []; });
+        s.classes = arr(s.classes).filter(c => c && c.id).map(c => canonClass(c.id, c));
+        s.techniques = arr(s.techniques).filter(t => t && t.id && t.name).map(t => canonTech(t.id, t));
         return s;
       }
     } catch (e) { /* fall through */ }
-    return { cats: seedCats(), games: [] };
+    return { cats: seedCats(), games: [], classes: [], techniques: [] };
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -85,6 +104,7 @@
   // ---------- lookups ----------
   const catById = id => state.cats.find(c => c.id === id) || null;
   const getGame = id => state.games.find(g => g.id === id) || null;
+  const getClass = id => state.classes.find(c => c.id === id) || null;
   const gcat = g => (catById(g.cat) ? g.cat : NONE);
   function gsub(g) {
     const c = catById(g.cat);
@@ -106,32 +126,63 @@
   let levelFilter = null;
   let libScroll = 0;
 
-  const TAB_OF = () => ({ library: 'library', detail: 'library', edit: editingId ? 'library' : 'new', cats: 'cats', backup: 'backup' })[view];
-  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup' };
+  // Class plans: classId = the class being viewed; cdraft = working copy in the class editor.
+  // gameFrom = 'class' when a game was opened from a class, so Back returns there.
+  let classId = null, classEditing = null, cdraft = null, cdraftStart = '', gameFrom = null;
+  const classDirty = () => !!cdraft && JSON.stringify(cdraft) !== cdraftStart;
+
+  const TAB_OF = () => ({
+    library: 'library', detail: gameFrom === 'class' ? 'classes' : 'library',
+    edit: editingId ? (gameFrom === 'class' ? 'classes' : 'library') : 'new', cats: 'cats', backup: 'backup',
+    classes: 'classes', class: 'classes', classEdit: 'classes', techs: 'classes'
+  })[view];
+  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup', classes: 'Classes', class: 'Class', techs: 'Techniques' };
+  const BACK_VIEWS = ['detail', 'class', 'classEdit', 'techs'];
 
   function go(v, opts) {
+    if (view === 'classEdit' && v !== 'classEdit' && classDirty() && !confirm('Leave without saving this class?')) return false;
     if (view === 'library') libScroll = window.scrollY;
     if (opts && opts.top) libScroll = 0;
     view = v;
     document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === 'view-' + v));
     document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === TAB_OF()));
-    $('#title').textContent = v === 'edit' ? (editingId ? 'Edit game' : 'New game') : TITLES[v];
-    const hasBack = v === 'detail' || (v === 'edit' && editingId);
+    $('#title').textContent = v === 'edit' ? (editingId ? 'Edit game' : 'New game')
+      : v === 'classEdit' ? (classEditing ? 'Edit class' : 'Plan a class') : TITLES[v];
+    const hasBack = BACK_VIEWS.includes(v) || (v === 'edit' && editingId);
     $('#backBtn').hidden = !hasBack;
     $('.topbar').classList.toggle('has-back', !!hasBack);
-    $('#topAction').hidden = v !== 'detail';
-    ({ library: renderLibrary, detail: renderDetail, edit: renderEdit, cats: renderCats, backup: renderBackup })[v]();
+    const top = { detail: 'Edit', class: 'Edit', classEdit: 'Save' }[v];
+    $('#topAction').hidden = !top;
+    if (top) $('#topAction').textContent = top;
+    ({
+      library: renderLibrary, detail: renderDetail, edit: renderEdit, cats: renderCats, backup: renderBackup,
+      classes: renderClasses, class: renderClass, classEdit: renderClassEdit, techs: renderTechs
+    })[v]();
     window.scrollTo(0, v === 'library' ? libScroll : 0);
+    return true;
   }
 
   $('#backBtn').addEventListener('click', () => {
     if (view === 'edit' && editingId) { gameId = editingId; go('detail'); }
+    else if (view === 'detail' && gameFrom === 'class' && getClass(classId)) go('class');
     else if (view === 'library') setLib('home');
+    else if (view === 'class' || view === 'techs') go('classes');
+    else if (view === 'classEdit') {
+      if (classEditing && getClass(classEditing)) { classId = classEditing; go('class'); }
+      else go('classes');
+    }
     else go('library');
   });
-  $('#topAction').addEventListener('click', () => { if (view === 'detail') startEdit(gameId); });
+  $('#topAction').addEventListener('click', () => {
+    if (view === 'detail') startEdit(gameId);
+    else if (view === 'class') editClass(classId);
+    else if (view === 'classEdit') saveClass();
+  });
   document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => {
     const t = b.dataset.tab;
+    if (view === 'classEdit' && classDirty() && !confirm('Leave without saving this class?')) return;
+    if (view === 'classEdit') cdraft = null;
+    if (t !== 'new') gameFrom = null;
     if (t === 'new') startNew();
     else if (t === 'library' && view === 'library' && lib.mode !== 'home') setLib('home');
     else go(t);
@@ -139,6 +190,7 @@
 
   function startNew() {
     editingId = null;
+    gameFrom = null;
     draft = {
       cat: lib.mode === 'cat' && lib.cat !== NONE ? lib.cat : null,
       sub: null
@@ -146,7 +198,10 @@
     go('edit');
   }
   function startEdit(id) { editingId = id; go('edit'); }
-  function openGame(id) { gameId = id; go('detail'); }
+  function openGame(id, from) {
+    if (view !== 'detail') gameFrom = from || null; // following a connection keeps the way back
+    gameId = id; go('detail');
+  }
 
   // ---------- library ----------
   function chip(label, on, fn, n) {
@@ -324,7 +379,7 @@
           }, '×')),
         h('div', { class: 'text' }, n.text)));
 
-    $('#detailBody').replaceChildren(
+    fill($('#detailBody'),
       h('div', { class: 'crumb big' }, crumb(g)),
       h('h2', { class: 'gname' }, g.name),
       g.level ? h('div', { class: 'lvl-line' }, levelPill(g)) : null,
@@ -349,13 +404,14 @@
   }
 
   // ---------- game picker: a checklist sheet for choosing several games at once ----------
-  function pickGames({ title, selected, exclude }) {
+  function pickGames({ title, selected, exclude, none }) {
     return new Promise(resolve => {
       const sheet = $('#picker'), list = $('#pickList'), search = $('#pickSearch');
       const pool = state.games.filter(g => !exclude.includes(g.id));
       const chosen = new Set(selected.filter(id => pool.some(g => g.id === id)));
       $('#pickTitle').textContent = title;
       search.value = '';
+      search.placeholder = 'Search games';
 
       function updateDone() { $('#pickDone').textContent = chosen.size ? `Done (${chosen.size})` : 'Done'; }
       function finish(result) {
@@ -376,7 +432,7 @@
       function draw() {
         const q = search.value.trim().toLowerCase();
         list.replaceChildren();
-        if (!pool.length) { list.append(empty('No other games yet', 'Save more games first, then connect them.')); return; }
+        if (!pool.length) { list.append(empty(...(none || ['No other games yet', 'Save more games first, then connect them.']))); return; }
         let any = false;
         [...state.cats.map(c => [c.name, c.id]), ['Other', NONE]].forEach(([label, cid]) => {
           const items = pool.filter(g => gcat(g) === cid && (!q || `${g.name} ${crumb(g)}`.toLowerCase().includes(q))).sort(byName);
@@ -474,10 +530,10 @@
     return parts.join('\n');
   }
 
-  async function shareGame(g) {
-    const text = gameToText(g, false);
+  const shareGame = g => shareText(g.name, gameToText(g, false));
+  async function shareText(title, text) {
     if (navigator.share) {
-      try { await navigator.share({ title: g.name, text }); return; }
+      try { await navigator.share({ title, text }); return; }
       catch (e) { if (e.name === 'AbortError') return; }
     }
     try { await navigator.clipboard.writeText(text); toast('Copied to clipboard'); }
@@ -692,15 +748,427 @@
     toast('Category added');
   });
 
+  // ---------- classes ----------
+  const DEFAULT_BLOCKS = [['Warm-up', 10], ['Technique', 20], ['Games', 20], ['Live rounds', 10]];
+  const newBlock = (label, minutes) => ({ id: uid(), label: label || '', minutes: minutes || 0, techs: [], games: [], text: '' });
+  const totalMin = c => c.blocks.reduce((n, b) => n + (Number(b.minutes) || 0), 0);
+  const cloneClass = c => JSON.parse(JSON.stringify(c));
+  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const tidy = s => str(s).trim().replace(/\s+/g, ' ');
+
+  function dayDate(iso) {
+    if (!ISO_DAY.test(iso || '')) return null;
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  function fmtLong(iso) {
+    const dt = dayDate(iso);
+    if (!dt) return 'No date';
+    const o = { weekday: 'long', month: 'short', day: 'numeric' };
+    if (dt.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+    return dt.toLocaleDateString(undefined, o);
+  }
+  const validTime = hm => /^\d{1,2}:\d{2}$/.test(hm || '');
+  function fmtTime(hm) {
+    if (!validTime(hm)) return '';
+    const [H, M] = hm.split(':').map(Number);
+    return new Date(2000, 0, 1, H, M).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  // Clock times for each block ("6:00–6:10"), when the class has a start time.
+  function blockTimes(c) {
+    if (!validTime(c.start)) return c.blocks.map(() => '');
+    const [H, M] = c.start.split(':').map(Number);
+    let t = H * 60 + M;
+    const clock = m => `${(Math.floor(m / 60) % 12) || 12}:${String(m % 60).padStart(2, '0')}`;
+    return c.blocks.map(b => { const from = t; t += Number(b.minutes) || 0; return `${clock(from)}–${clock(t)}`; });
+  }
+  function classSummary(c) {
+    const techs = new Set(), games = new Set();
+    c.blocks.forEach(b => {
+      b.techs.forEach(t => techs.add(t.toLowerCase()));
+      b.games.forEach(id => { if (getGame(id)) games.add(id); });
+    });
+    return [`${totalMin(c)} min`, techs.size && plural(techs.size, 'technique'), games.size && plural(games.size, 'game')]
+      .filter(Boolean).join(' · ');
+  }
+
+  function openClass(id) { classId = id; go('class'); }
+  function startClass(from) {
+    classEditing = null;
+    cdraft = from || {
+      id: uid(), date: todayISO(), start: '', title: '', notes: '', created: 0, updated: 0,
+      blocks: DEFAULT_BLOCKS.map(([l, m]) => newBlock(l, m))
+    };
+    cdraftStart = JSON.stringify(cdraft);
+    go('classEdit');
+  }
+  function editClass(id) {
+    const c = getClass(id);
+    if (!c) return;
+    classEditing = id;
+    cdraft = cloneClass(c);
+    cdraftStart = JSON.stringify(cdraft);
+    go('classEdit');
+  }
+  function copyClass(c) {
+    const copy = cloneClass(c);
+    Object.assign(copy, { id: uid(), date: todayISO(), notes: '', created: 0, updated: 0 });
+    copy.blocks.forEach(b => { b.id = uid(); });
+    startClass(copy);
+    toast('Copied. Set the date, then save.');
+  }
+  function deleteClass(id) {
+    const c = getClass(id);
+    if (!c || !confirm(`Delete the class plan for ${fmtLong(c.date)}? This can't be undone.`)) return;
+    state.classes = state.classes.filter(x => x.id !== id);
+    save();
+    cdraft = null; classEditing = null; classId = null;
+    toast('Class deleted');
+    go('classes');
+  }
+
+  // List: upcoming classes soonest first, then past classes newest first.
+  function classCard(c) {
+    const today = todayISO(), dt = dayDate(c.date);
+    const top = !dt ? '' : c.date === today ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'short' });
+    return h('button', { type: 'button', class: 'class-card' + (c.date === today ? ' today' : c.date < today ? ' past' : ''), onclick: () => openClass(c.id) },
+      h('span', { class: 'cdate' },
+        h('span', { class: 'm' }, top),
+        h('span', { class: 'd' }, dt ? dt.getDate() : '?'),
+        h('span', { class: 'm' }, dt ? dt.toLocaleDateString(undefined, { month: 'short' }) : '')),
+      h('div', { class: 'cc-main' },
+        h('span', { class: 'cc-name' }, c.title || 'Class'),
+        h('span', { class: 'cc-sub' }, [fmtTime(c.start), classSummary(c)].filter(Boolean).join(' · '))),
+      h('span', { class: 'chev' }, '›'));
+  }
+
+  function renderClasses() {
+    const today = todayISO();
+    const order = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.created - b.created;
+    const upcoming = state.classes.filter(c => c.date >= today).sort(order);
+    const past = state.classes.filter(c => c.date < today).sort((a, b) => order(b, a));
+    const head = (label, n) => h('div', { class: 'group-head' }, h('span', null, label), n ? h('span', { class: 'c' }, n) : null);
+    fill($('#classList'),
+      h('button', { type: 'button', class: 'primary plan-btn', onclick: () => startClass() }, '+ Plan a class'),
+      head('Upcoming', upcoming.length),
+      ...(upcoming.length ? upcoming.map(classCard) : [h('div', { class: 'conn-none' }, 'Nothing planned yet. Tap Plan a class to build one.')]),
+      past.length ? head('Past', past.length) : null,
+      ...past.map(classCard),
+      head('Techniques'),
+      h('button', { type: 'button', class: 'cat-card' + (state.techniques.length ? '' : ' zero'), onclick: () => go('techs') },
+        h('div', { class: 'cc-main' }, h('span', { class: 'cc-name' }, 'Technique list'),
+          h('span', { class: 'cc-sub' }, 'Saved techniques to pick from when planning')),
+        h('span', { class: 'cc-count' }, state.techniques.length),
+        h('span', { class: 'chev' }, '›')));
+  }
+
+  // Class page: the plan block by block, notes after class, and actions.
+  function blockCard(b, time) {
+    const games = b.games.map(getGame).filter(Boolean);
+    const isEmpty = !b.techs.length && !games.length && !b.text;
+    return h('div', { class: 'card cblock' },
+      h('div', { class: 'cb-head' },
+        h('span', { class: 'cb-name' }, b.label || 'Block'),
+        h('span', { class: 'cb-time' }, [time, `${b.minutes} min`].filter(Boolean).join(' · '))),
+      b.techs.length ? h('div', { class: 'cb-sec' }, h('div', { class: 'label' }, 'Techniques'),
+        h('ul', { class: 'tech-list' }, b.techs.map(t => h('li', null, t)))) : null,
+      games.length ? h('div', { class: 'cb-sec cb-games' }, h('div', { class: 'label' }, 'Games'),
+        games.map(g => h('button', { type: 'button', class: 'cb-game', onclick: () => openGame(g.id, 'class') },
+          h('div', { class: 'lr-main' }, h('span', { class: 'lr-name' }, g.name), h('span', { class: 'crumb' }, crumb(g))),
+          levelPill(g), h('span', { class: 'chev' }, '›')))) : null,
+      b.text ? h('div', { class: 'cb-sec' }, h('div', { class: 'text' }, b.text)) : null,
+      isEmpty ? h('div', { class: 'cb-sec cb-empty' }, 'Nothing added to this block yet.') : null);
+  }
+
+  function renderClass() {
+    const c = getClass(classId);
+    if (!c) return go('classes');
+    const times = blockTimes(c);
+    const notes = h('textarea', { id: 'classNotes', rows: '3', placeholder: 'How did it go? What would you change next time?' });
+    notes.value = c.notes;
+    notes.dataset.saved = c.notes; // what was last shown/saved, so a sync refresh can tell real unsaved typing
+    notes.addEventListener('input', () => autosize(notes));
+    const saveNotes = () => {
+      const v = clean(notes.value.trim());
+      if (v === c.notes) return toast(v ? 'Already saved' : 'Write a note first');
+      c.notes = v; c.updated = Date.now();
+      notes.value = v; notes.dataset.saved = v;
+      save();
+      document.activeElement && document.activeElement.blur();
+      toast('Notes saved');
+    };
+    fill($('#classBody'),
+      h('div', { class: 'crumb big' }, [fmtLong(c.date), fmtTime(c.start)].filter(Boolean).join(' · ')),
+      h('h2', { class: 'gname' }, c.title || 'Class'),
+      h('div', { class: 'meta' }, classSummary(c)),
+      ...(c.blocks.length
+        ? c.blocks.map((b, i) => blockCard(b, times[i]))
+        : [h('div', { class: 'card muted-card' }, 'No blocks yet. Tap Edit to plan this class.')]),
+      h('div', { class: 'section-title' }, 'After class notes'),
+      h('div', { class: 'card note-add' }, notes, h('button', { type: 'button', class: 'primary', onclick: saveNotes }, 'Save notes')),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'secondary', onclick: () => copyClass(c) }, 'Copy to a new class'),
+        h('button', { type: 'button', class: 'secondary', onclick: () => shareText(c.title || 'Class plan', classToText(c)) }, 'Share as text'),
+        h('button', { type: 'button', class: 'danger-link', onclick: () => deleteClass(c.id) }, 'Delete this class')));
+    autosize(notes);
+  }
+
+  function classToText(c) {
+    const lines = [[fmtLong(c.date), fmtTime(c.start)].filter(Boolean).join(' · ')];
+    if (c.title) lines.push(c.title);
+    lines.push(`Total: ${totalMin(c)} min`);
+    const times = blockTimes(c);
+    c.blocks.forEach((b, i) => {
+      lines.push('', `${(b.label || 'Block').toUpperCase()} · ${b.minutes} min${times[i] ? ` (${times[i]})` : ''}`);
+      b.techs.forEach(t => lines.push(`- ${t}`));
+      b.games.map(getGame).filter(Boolean).forEach(g => lines.push(`- Game: ${g.name}`));
+      if (b.text) lines.push(b.text);
+    });
+    return lines.join('\n');
+  }
+
+  // Class editor. Works on cdraft (a copy) so nothing changes until Save.
+  function blockEditor(b, i, c, redraw, paintTotal) {
+    const name = h('input', { class: 'name-input', type: 'text', value: b.label, placeholder: 'Block name', 'aria-label': 'Block name', autocapitalize: 'words', enterkeyhint: 'done' });
+    name.addEventListener('input', () => { b.label = name.value; });
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') name.blur(); });
+    const mins = h('input', { class: 'min-input', type: 'number', inputmode: 'numeric', min: '0', max: '600', value: b.minutes ? String(b.minutes) : '', placeholder: '0', 'aria-label': 'Minutes' });
+    mins.addEventListener('input', () => { b.minutes = Math.max(0, Math.min(600, parseInt(mins.value, 10) || 0)); paintTotal(); });
+    mins.addEventListener('keydown', e => { if (e.key === 'Enter') mins.blur(); });
+    const text = h('textarea', { rows: '2', placeholder: 'Notes for this block (optional)' });
+    text.value = b.text;
+    text.addEventListener('input', () => { b.text = text.value; autosize(text); });
+
+    const moveBlock = d => { const j = i + d; [c.blocks[i], c.blocks[j]] = [c.blocks[j], c.blocks[i]]; redraw(); };
+    const removeBlock = () => {
+      const has = b.techs.length || b.games.length || b.text.trim();
+      if (has && !confirm(`Remove the "${b.label || 'untitled'}" block and what's in it?`)) return;
+      c.blocks.splice(i, 1); redraw();
+    };
+    const xChip = (cls, label, onRemove, lead) => h('span', { class: 'link-chip ' + cls }, lead || null, label,
+      h('button', { type: 'button', 'aria-label': `Remove ${label}`, onclick: onRemove }, '×'));
+
+    const games = b.games.map(getGame).filter(Boolean);
+    return h('div', { class: 'card cb-edit' },
+      h('div', { class: 'cbe-head' }, name, mins, h('span', { class: 'min-lbl' }, 'min'),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Move up', disabled: i === 0, onclick: () => moveBlock(-1) }, '↑'),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Move down', disabled: i === c.blocks.length - 1, onclick: () => moveBlock(1) }, '↓'),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove block', onclick: removeBlock }, '×')),
+      h('div', { class: 'cbe-body' },
+        h('div', { class: 'cbe-label' }, 'Techniques'),
+        h('div', { class: 'link-chips' },
+          ...b.techs.map(t => xChip('tchip', t, () => { b.techs = b.techs.filter(x => x !== t); redraw(); })),
+          h('button', {
+            type: 'button', class: 'add-mini', onclick: async () => {
+              const r = await pickTechniques(b.techs);
+              if (r) { b.techs = r; redraw(); }
+            }
+          }, b.techs.length ? 'Change' : '+ Add techniques')),
+        h('div', { class: 'cbe-label' }, 'Games'),
+        h('div', { class: 'link-chips' },
+          ...games.map(g => xChip('gchip', g.name, () => { b.games = b.games.filter(x => x !== g.id); redraw(); },
+            g.level ? h('span', { class: 'ldot ' + g.level }) : null)),
+          h('button', {
+            type: 'button', class: 'add-mini', onclick: async () => {
+              const r = await pickGames({ title: 'Games for this block', selected: b.games, exclude: [], none: ['No games yet', 'Add games on the New tab first.'] });
+              if (r) { b.games = r; redraw(); }
+            }
+          }, games.length ? 'Change' : '+ Add games')),
+        text));
+  }
+
+  function renderClassEdit() {
+    const c = cdraft;
+    if (!c) return go('classes');
+    const root = $('#classForm');
+    const totalEl = h('span', { class: 'c' });
+    const paintTotal = () => { totalEl.textContent = `${totalMin(c)} min total`; };
+    const redraw = () => { const y = window.scrollY; renderClassEdit(); window.scrollTo(0, y); };
+
+    const date = h('input', { type: 'date', value: c.date, 'aria-label': 'Date' });
+    date.addEventListener('input', () => { c.date = date.value; });
+    const start = h('input', { type: 'time', value: c.start, 'aria-label': 'Start time' });
+    start.addEventListener('input', () => { c.start = start.value; });
+    const title = h('input', { type: 'text', value: c.title, placeholder: 'e.g. Half guard retention', autocapitalize: 'sentences', enterkeyhint: 'done' });
+    title.addEventListener('input', () => { c.title = title.value; });
+    title.addEventListener('keydown', e => { if (e.key === 'Enter') title.blur(); });
+
+    const blocks = c.blocks.map((b, i) => blockEditor(b, i, c, redraw, paintTotal));
+    paintTotal();
+    fill(root,
+      h('div', { class: 'two' },
+        h('label', { class: 'field' }, h('span', null, 'Date'), date),
+        h('label', { class: 'field' }, h('span', null, 'Start ', h('em', null, 'optional')), start)),
+      h('label', { class: 'field' }, h('span', null, 'Title ', h('em', null, 'optional')), title),
+      h('div', { class: 'group-head plan-head' }, h('span', null, 'Plan'), totalEl),
+      ...blocks,
+      h('button', {
+        type: 'button', class: 'secondary add-block', onclick: () => {
+          c.blocks.push(newBlock('', 10)); redraw();
+          const inputs = root.querySelectorAll('.cbe-head .name-input');
+          if (inputs.length) inputs[inputs.length - 1].focus();
+        }
+      }, '+ Add a block'),
+      h('button', { type: 'button', class: 'primary save-class', onclick: saveClass }, classEditing ? 'Save changes' : 'Save class'),
+      classEditing ? h('button', { type: 'button', class: 'danger-link', onclick: () => deleteClass(classEditing) }, 'Delete this class') : null);
+    root.querySelectorAll('textarea').forEach(autosize);
+  }
+
+  function saveClass() {
+    const c = cdraft;
+    if (!c) return;
+    if (!ISO_DAY.test(c.date)) { toast('Pick a date for the class'); return; }
+    const data = {
+      date: c.date, start: validTime(c.start) ? c.start : '', title: tidy(c.title), updated: Date.now(),
+      blocks: c.blocks.map(b => canonBlock(Object.assign({}, b, {
+        label: tidy(b.label), text: clean(b.text.trim()), games: b.games.filter(getGame)
+      })))
+    };
+    if (classEditing) {
+      const ex = getClass(classEditing);
+      if (!ex) {
+        toast('This class was removed on another device');
+        cdraft = null; classEditing = null;
+        return go('classes');
+      }
+      Object.assign(ex, data);
+      classId = ex.id;
+    } else {
+      const nc = canonClass(c.id, Object.assign({ notes: '', created: Date.now() }, data));
+      state.classes.push(nc);
+      classId = nc.id;
+    }
+    save();
+    document.activeElement && document.activeElement.blur();
+    cdraft = null; classEditing = null;
+    toast('Class saved');
+    go('class');
+  }
+
+  // Technique picker: tick saved techniques, or type a new one to save it to the list.
+  function pickTechniques(selected) {
+    return new Promise(resolve => {
+      const sheet = $('#picker'), list = $('#pickList'), search = $('#pickSearch');
+      const chosen = selected.slice();
+      const isOn = n => chosen.some(x => sameName(x, n));
+      $('#pickTitle').textContent = 'Techniques';
+      search.value = '';
+      search.placeholder = 'Search or add a technique';
+
+      function updateDone() { $('#pickDone').textContent = chosen.length ? `Done (${chosen.length})` : 'Done'; }
+      function finish(result) {
+        sheet.hidden = true;
+        document.body.classList.remove('noscroll');
+        $('#pickDone').onclick = $('#pickCancel').onclick = search.oninput = search.onkeydown = null;
+        resolve(result);
+      }
+      function addNew(raw) {
+        const name = tidy(raw);
+        if (!name) return;
+        let t = state.techniques.find(x => sameName(x.name, name));
+        if (!t) { t = { id: uid(), name, created: Date.now() }; state.techniques.push(t); save(); }
+        if (!isOn(t.name)) chosen.push(t.name);
+        search.value = '';
+        updateDone(); draw();
+      }
+      function row(n) {
+        const check = h('span', { class: 'check' });
+        const btn = h('button', { type: 'button', class: 'pick-row' }, check, h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, n)));
+        const paint = () => { const on = isOn(n); btn.classList.toggle('on', on); check.textContent = on ? '✓' : ''; };
+        btn.addEventListener('click', () => {
+          const i = chosen.findIndex(x => sameName(x, n));
+          if (i < 0) chosen.push(n); else chosen.splice(i, 1);
+          paint(); updateDone();
+        });
+        paint();
+        return btn;
+      }
+      function draw() {
+        const q = tidy(search.value), ql = q.toLowerCase();
+        const names = state.techniques.map(t => t.name);
+        chosen.forEach(n => { if (!names.some(x => sameName(x, n))) names.push(n); });
+        names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+        list.replaceChildren();
+        if (q && !names.some(n => sameName(n, q))) {
+          list.append(h('button', { type: 'button', class: 'pick-row pick-add', onclick: () => addNew(q) },
+            h('span', { class: 'check' }, '+'),
+            h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, `Add “${q}”`),
+              h('span', { class: 'crumb' }, 'Saves it to your technique list'))));
+        }
+        if (!names.length) {
+          if (!q) list.append(empty('No techniques yet', 'Type one in the box above to add it. It will be saved here for next time.'));
+          return;
+        }
+        const shown = names.filter(n => !ql || n.toLowerCase().includes(ql));
+        if (shown.length) list.append(h('div', { class: 'group-head' }, h('span', null, q ? 'Matches' : 'Your techniques')));
+        shown.forEach(n => list.append(row(n)));
+      }
+
+      $('#pickDone').onclick = () => finish(chosen.slice());
+      $('#pickCancel').onclick = () => finish(null);
+      search.oninput = draw;
+      search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addNew(search.value); } };
+      updateDone(); draw();
+      sheet.hidden = false;
+      document.body.classList.add('noscroll');
+      $('.sheet-body').scrollTop = 0;
+    });
+  }
+
+  // Technique list: rename (updates classes that use it), delete, add.
+  function renderTechs() {
+    const root = $('#techList');
+    const uses = n => state.classes.filter(c => c.blocks.some(b => b.techs.some(t => sameName(t, n)))).length;
+    const list = state.techniques.slice().sort(byName);
+    if (!list.length) return root.replaceChildren(empty('No techniques yet', 'Add one below, or add them while planning a class.'));
+    root.replaceChildren(h('div', { class: 'card list techs' }, list.map(t => {
+      const input = h('input', { class: 'name-input', type: 'text', value: t.name, 'aria-label': 'Technique name', autocapitalize: 'sentences', enterkeyhint: 'done' });
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
+      input.addEventListener('change', () => {
+        const v = tidy(input.value), old = t.name;
+        if (!v || v === old) { input.value = old; return; }
+        if (state.techniques.some(x => x.id !== t.id && sameName(x.name, v))) { input.value = old; return toast('Already in the list'); }
+        t.name = v;
+        state.classes.forEach(c => {
+          let hit = false;
+          c.blocks.forEach(b => { b.techs = b.techs.map(x => (sameName(x, old) ? (hit = true, v) : x)); });
+          if (hit) c.updated = Date.now();
+        });
+        save(); toast('Renamed');
+      });
+      const n = uses(t.name);
+      return h('div', { class: 'cat-row' }, input,
+        h('span', { class: 'count' }, n ? plural(n, 'class', 'classes') : ''),
+        h('button', {
+          type: 'button', class: 'icon-btn', 'aria-label': `Delete ${t.name}`, onclick: () => {
+            if (!confirm(`Remove "${t.name}" from your technique list?${n ? ' Classes that use it keep it.' : ''}`)) return;
+            state.techniques = state.techniques.filter(x => x.id !== t.id);
+            save(); renderTechs();
+          }
+        }, '×'));
+    })));
+  }
+
+  $('#addTechForm').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const v = tidy($('#newTech').value);
+    if (!v) return;
+    if (state.techniques.some(t => sameName(t.name, v))) return toast('Already in the list');
+    state.techniques.push({ id: uid(), name: v, created: Date.now() });
+    save(); $('#newTech').value = ''; renderTechs();
+    toast('Technique added');
+  });
+
   // ---------- backup ----------
   function renderBackup() {
     const last = localStorage.getItem(BACKUP_KEY);
     const nNotes = state.games.reduce((n, g) => n + g.notes.length, 0);
-    $('#backupInfo').textContent = !state.games.length
+    const what = `${plural(state.games.length, 'game')}, ${plural(nNotes, 'note')}, ${plural(state.classes.length, 'class', 'classes')}`;
+    $('#backupInfo').textContent = !state.games.length && !state.classes.length
       ? 'Nothing to back up yet.'
       : last
-        ? `${plural(state.games.length, 'game')}, ${plural(nNotes, 'note')}. Last backup: ${new Date(Number(last)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
-        : `${plural(state.games.length, 'game')}, ${plural(nNotes, 'note')}. No backup yet.`;
+        ? `${what}. Last backup: ${new Date(Number(last)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+        : `${what}. No backup yet.`;
     $('#about').textContent = `Game Book ${VERSION}. ${sync.user && sync.ready ? 'Synced to your account.' : 'Stored on this device.'}`;
     renderSyncCard(true);
   }
@@ -719,7 +1187,7 @@
   }
 
   $('#exportJson').addEventListener('click', async () => {
-    if (!state.games.length) return toast('Nothing to back up yet');
+    if (!state.games.length && !state.classes.length) return toast('Nothing to back up yet');
     const payload = JSON.stringify({ app: 'gamebook', version: VERSION, exported: new Date().toISOString(), ...state }, null, 2);
     if (await shareFile(`gamebook-backup-${todayISO()}.json`, payload, 'application/json')) {
       localStorage.setItem(BACKUP_KEY, String(Date.now()));
@@ -773,8 +1241,20 @@
         if (!lg) { state.games.push(g); added++; }
         else if (g.updated > (lg.updated || 0)) { Object.assign(lg, g); updated++; }
       });
+      let nClasses = 0;
+      arr(data.classes).forEach(bc => {
+        if (!bc || !bc.id) return;
+        const c = canonClass(bc.id, bc), lc = getClass(c.id);
+        if (!lc) { state.classes.push(c); nClasses++; }
+        else if (c.updated > lc.updated) { Object.assign(lc, c); nClasses++; }
+      });
+      arr(data.techniques).forEach(bt => {
+        if (!bt || !bt.id || !bt.name) return;
+        if (!state.techniques.some(t => t.id === String(bt.id) || sameName(t.name, String(bt.name)))) state.techniques.push(canonTech(bt.id, bt));
+      });
       save(); renderBackup();
-      toast(added || updated ? `Restored ${plural(added + updated, 'game')}` : 'Everything was already here');
+      const parts = [added + updated && plural(added + updated, 'game'), nClasses && plural(nClasses, 'class', 'classes')].filter(Boolean);
+      toast(parts.length ? `Restored ${parts.join(' and ')}` : 'Everything was already here');
     } catch (e) {
       toast("That doesn't look like a Game Book backup");
     }
@@ -800,7 +1280,6 @@
   const DIRTY_KEY = 'gamebook.dirty';
   const migratedKey = () => 'gamebook.migrated.' + (sync.user ? sync.user.uid : '');
 
-  const str = v => String(v == null ? '' : v);
   const canonGame = (id, d) => ({
     id: String(id), name: str(d.name), cat: d.cat || null, sub: d.sub || null,
     level: LEVELS.some(l => l[0] === d.level) ? d.level : '',
@@ -822,6 +1301,8 @@
       docs['games/' + g.id] = canonGame(g.id, g);
       (g.notes || []).forEach(n => { docs['notes/' + n.id] = canonNote(g.id, n); });
     });
+    arr(st.classes).forEach(c => { docs['classes/' + c.id] = canonClass(c.id, c); });
+    arr(st.techniques).forEach(t => { docs['techniques/' + t.id] = canonTech(t.id, t); });
     return docs;
   }
   function remoteDocs(r) {
@@ -829,6 +1310,12 @@
     if (r.cats) docs['meta/cats'] = canonCats(r.cats.cats);
     Object.entries(r.games).forEach(([id, d]) => { docs['games/' + id] = canonGame(id, d); });
     Object.entries(r.notes).forEach(([id, d]) => { if (d && d.gameId) docs['notes/' + id] = canonNote(d.gameId, d); });
+    // An older cached sync.js doesn't send classes or techniques: keep this device's copies rather than wiping them.
+    const local = (r.classes && r.techniques) ? null : flatten(state);
+    [['classes', canonClass], ['techniques', canonTech]].forEach(([k, canon]) => {
+      if (r[k]) Object.entries(r[k]).forEach(([id, d]) => { if (d) docs[k + '/' + id] = canon(id, d); });
+      else Object.keys(local).forEach(p => { if (p.startsWith(k + '/')) docs[p] = local[p]; });
+    });
     return docs;
   }
   function inflate(docs, fallbackCats) {
@@ -844,7 +1331,10 @@
     });
     games.forEach(g => g.notes.sort((x, y) => x.ts - y.ts || x.id.localeCompare(y.id)));
     games.sort((x, y) => x.created - y.created || x.id.localeCompare(y.id));
-    return { cats, games };
+    // Deep copies, so editing a class never changes sync.base behind our back.
+    const pick = pre => Object.keys(docs).filter(p => p.startsWith(pre)).map(p => JSON.parse(JSON.stringify(docs[p])))
+      .sort((x, y) => x.created - y.created || x.id.localeCompare(y.id));
+    return { cats, games, classes: pick('classes/'), techniques: pick('techniques/') };
   }
   const docsKey = docs => JSON.stringify(Object.keys(docs).sort().map(k => [k, docs[k]]));
   function diffDocs(next, prev) {
@@ -860,7 +1350,7 @@
     for (const p in local) {
       if (p === 'meta/cats') continue;
       if (!(p in out)) out[p] = local[p];
-      else if (p.startsWith('games/') && local[p].updated > out[p].updated) out[p] = local[p];
+      else if ((p.startsWith('games/') || p.startsWith('classes/')) && local[p].updated > out[p].updated) out[p] = local[p];
     }
     const lc = local['meta/cats'] && local['meta/cats'].cats;
     const rc = remote['meta/cats'] && remote['meta/cats'].cats;
@@ -904,7 +1394,7 @@
   }
 
   function rerenderAfterRemote() {
-    if (view === 'edit') return; // never disturb a form someone is typing in
+    if (view === 'edit' || view === 'classEdit') return; // never disturb a form someone is typing in
     const y = window.scrollY;
     if (view === 'detail') {
       if (!getGame(gameId)) { toast('This game was removed on another device'); return go('library'); }
@@ -915,6 +1405,19 @@
       const a = document.activeElement;
       if (a && a.closest && a.closest('#view-cats') && a.tagName === 'INPUT') return;
       renderCats();
+    } else if (view === 'class') {
+      if (!getClass(classId)) { toast('This class was removed on another device'); return go('classes'); }
+      const box = $('#classNotes');
+      if (box && (document.activeElement === box || box.value !== box.dataset.saved)) {
+        // Keep half-typed notes: redraw everything but leave the notes box alone.
+        if (document.activeElement === box) return;
+        const keep = box.value; renderClass(); const n = $('#classNotes'); n.value = keep; autosize(n);
+      } else renderClass();
+    } else if (view === 'classes') renderClasses();
+    else if (view === 'techs') {
+      const a = document.activeElement;
+      if (a && a.closest && a.closest('#view-techs') && a.tagName === 'INPUT') return;
+      renderTechs();
     } else if (view === 'library') renderLibrary();
     else if (view === 'backup') renderBackup();
     window.scrollTo(0, y);

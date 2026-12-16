@@ -1,0 +1,45 @@
+# Game Book (BJJ constraint-led games library)
+
+Personal PWA for a jiu-jitsu instructor. Library of constraint-led games used on an iPhone.
+Hosted on GitHub Pages, installed via Safari > Share > Add to Home Screen. No paid Apple account.
+
+## Layout
+Flat folder at repo root (owner struggles with subfolders on GitHub uploads; keep it flat).
+index.html, styles.css, app.js (whole app, one IIFE), sw.js (service worker), sync.js (BUILT bundle, do not hand-edit),
+firebase-config.js (owner's REAL Firebase settings, never overwrite or commit placeholders over it),
+firestore.rules, manifest.webmanifest, icon-180/192/512.png, README.md.
+tools/sync-src/ holds the source for sync.js (not deployed; keep it out of the Pages root if flat layout matters, or just leave it).
+
+## Rebuild sync.js (only if sync code changes)
+cd tools/sync-src && npm install && npx esbuild sync.js --bundle --minify --format=iife --target=es2020 --outfile=../../sync.js
+(Do not use target safari14; idb syntax fails.) Node is not installed on the owner's Mac; download a temporary copy to the scratchpad to build or run Playwright. Exposes window.GBSync. Firebase SDK 13.5.0.
+
+## Data
+- Local: localStorage key `gamebook.v1`.
+- Cloud: Firebase Auth (Google popup + email/password fallback; Google popup inside iOS Home Screen PWA is risky) and Firestore, Spark plan, `(default)` db, project `bjj-game-book`.
+- Firestore: games/{id} {id,name,cat,sub,level,desc,constraints,goal,coaching,links,created,updated}; notes/{id} {gameId,text,date,ts}; meta/cats {cats:[{id,name,subs:[{id,name}]}]}; classes/{id} {id,date,start,title,blocks:[{id,label,minutes,techs:[names],games:[ids],text}],notes,created,updated}; techniques/{id} {id,name,created}.
+- Sync = local-first. save() -> pushChanges() diffs flatten(state) vs sync.base, writes via Sync.write(upserts, deletes). Remote snapshots -> onRemote -> mergeDocs (first sync or dirty) -> applyIncoming -> rerenderAfterRemote. No pushes until first snapshot (mass-delete protection). Category list is a single doc (last write wins).
+- Rules in firestore.rules: allowlist by verified email (placeholder you@gmail.com; owner pasted theirs into Firebase console).
+
+## Features built
+Two-level categories (seeded with deterministic ids like c-standup), games with description/constraints/goal/coaching, dated notes log,
+Leads to / Comes from links (gold / blue) with multi-select picker, Easy/Intermediate/Advanced level (green/orange/red) with filter,
+Files-app-style category browser home (category rows with counts, All games row, category page grouped by subcategory, quick-jump chips,
+Back/Games re-tap returns home, search scoped to category), backup/restore/export, Sync tab.
+Classes tab (class planner): dated plans with optional start time, timed blocks (default Warm-up/Technique/Games/Live rounds), techniques stored by NAME in blocks plus a reusable technique list (picker adds new names to it; renaming in the list updates classes), games picked from library, after-class notes, copy class, share as text. Unsaved class edits prompt before leaving.
+Use fill(el, ...) not replaceChildren when kids can be null (replaceChildren renders null as the text "null").
+
+## Service worker rule
+sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v12.
+Install uses Request(cache:'reload'); revalidation uses fetch(cache:'no-cache') because GitHub Pages HTTP caching made the SW cache stale.
+
+## Testing
+Playwright, 390x844 viewport, `python3 -m http.server`. Sync tested only with a mock GBSync backend (two simulated devices), not live Firebase.
+Known open item: quick-jump chip scroll test showed heading at top=439 (probably page too short to scroll further; unverified).
+
+## Deploy
+Push to main; GitHub Pages serves root. Deploys sometimes time out on GitHub's side: re-run, or push a trivial commit. A `.nojekyll` file at root is recommended.
+Owner is comfortable with GitHub but not the command line, so explain git steps plainly.
+
+## Owner preferences
+Mobile-first, dark theme with gold accent (#e8b04a), subtle not dramatic color changes, simple and professional.

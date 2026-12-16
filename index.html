@@ -91,6 +91,31 @@
     </form>
   </section>
 
+  <!-- CLASSES -->
+  <section id="view-classes" class="view">
+    <div id="classList"></div>
+  </section>
+
+  <!-- ONE CLASS -->
+  <section id="view-class" class="view">
+    <div id="classBody"></div>
+  </section>
+
+  <!-- PLAN / EDIT A CLASS -->
+  <section id="view-classEdit" class="view">
+    <div id="classForm"></div>
+  </section>
+
+  <!-- TECHNIQUE LIST -->
+  <section id="view-techs" class="view">
+    <p class="hint first">Techniques you add while planning a class are saved here so you can pick them again. Tap a name to edit it.</p>
+    <div id="techList"></div>
+    <form id="addTechForm" class="inline-add">
+      <input id="newTech" placeholder="Add a technique" autocapitalize="sentences" enterkeyhint="done">
+      <button type="submit" class="small-btn">Add</button>
+    </form>
+  </section>
+
   <!-- CATEGORIES -->
   <section id="view-cats" class="view">
     <p class="hint first">Edit a name by tapping it. Use the arrows to reorder.</p>
@@ -133,6 +158,10 @@
   <button type="button" data-tab="library" class="active">
     <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
     <span>Games</span>
+  </button>
+  <button type="button" data-tab="classes">
+    <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h3M8 17h6"/></svg>
+    <span>Classes</span>
   </button>
   <button type="button" data-tab="new">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
