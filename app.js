@@ -4,7 +4,7 @@
   const KEY = 'gamebook.v1';
   const BACKUP_KEY = 'gamebook.lastBackup';
   // Shown on the Sync tab. Keep the number after the dot equal to the N in sw.js CACHE 'gamebook-vN' (bump both together).
-  const VERSION = '1.19';
+  const VERSION = '1.20';
   const NONE = '__none';
   const LEVELS = [['easy', 'Easy'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']];
   const levelName = id => (LEVELS.find(l => l[0] === id) || [])[1] || '';
@@ -72,7 +72,7 @@
   });
   const canonTech = (id, d) => ({
     id: String(id), name: str(d.name), cat: d.cat ? String(d.cat) : null, sub: d.sub ? String(d.sub) : null,
-    desc: str(d.desc), details: str(d.details), urls: canonLinks(d),
+    desc: str(d.desc), details: str(d.details), urls: canonLinks(d), tags: canonTags(d.tags),
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
 
@@ -86,6 +86,16 @@
       .map(n => ({ id: str(n.id), ts: Number(n.ts) || 0, date: str(n.date), text: str(n.text) })),
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
+
+  // Tags on games and techniques: short words like "Underhook". Case doesn't matter; the first spelling is kept.
+  function canonTags(v) {
+    const out = [];
+    arr(v).forEach(t => {
+      const n = str(t).trim().replace(/\s+/g, ' ').slice(0, 40);
+      if (n && !out.some(x => x.toLowerCase() === n.toLowerCase())) out.push(n);
+    });
+    return out.slice(0, 30);
+  }
 
   // A game or technique can have several links: urls = [{url, label}]. Older data had one `url` string.
   function canonLinks(d) {
@@ -151,6 +161,61 @@
   const empty = (title, text, btn) => h('div', { class: 'empty' }, h('b', null, title), text, btn || null);
 
   let toastTimer;
+  // Every tag in use, with how many games and techniques have it.
+  function allTags() {
+    const map = new Map();
+    const add = (t, k) => {
+      const key = t.toLowerCase();
+      if (!map.has(key)) map.set(key, { name: t, games: 0, techs: 0 });
+      map.get(key)[k]++;
+    };
+    state.games.forEach(g => arr(g.tags).forEach(t => add(t, 'games')));
+    state.techniques.forEach(t => arr(t.tags).forEach(x => add(x, 'techs')));
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }
+  const hasTag = (o, tag) => arr(o.tags).some(t => t.toLowerCase() === tag.toLowerCase());
+
+  // Tag editor: chips you can remove, a box to type a new one (Enter or comma adds it), and suggestions from tags already used.
+  function renderTagEditor(box, tags) {
+    const input = h('input', { type: 'text', class: 'tag-in', placeholder: tags.length ? 'Add another tag' : 'Add a tag, e.g. Underhook',
+      autocapitalize: 'words', enterkeyhint: 'done', 'aria-label': 'Add a tag' });
+    const sugg = h('div', { class: 'tag-sugg' });
+    const add = raw => {
+      const n = str(raw).trim().replace(/\s+/g, ' ').replace(/^#/, '').slice(0, 40);
+      if (!n) return;
+      const known = allTags().find(t => t.name.toLowerCase() === n.toLowerCase());
+      if (!tags.some(t => t.toLowerCase() === n.toLowerCase())) tags.push(known ? known.name : n);
+      renderTagEditor(box, tags);
+      box.querySelector('.tag-in').focus();
+    };
+    const drawSugg = () => {
+      const q = input.value.trim().toLowerCase();
+      const pool = allTags().filter(t => !tags.some(x => x.toLowerCase() === t.name.toLowerCase()) && (!q || t.name.toLowerCase().includes(q)))
+        .sort((a, b) => (b.games + b.techs) - (a.games + a.techs)).slice(0, 8);
+      sugg.replaceChildren(...pool.map(t => h('button', { type: 'button', class: 'tag sugg', onclick: () => add(t.name) }, '+ ' + t.name)));
+    };
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(input.value); }
+      else if (e.key === 'Backspace' && !input.value && tags.length) { tags.pop(); renderTagEditor(box, tags); box.querySelector('.tag-in').focus(); }
+    });
+    input.addEventListener('input', () => {
+      if (input.value.includes(',')) { input.value.split(',').forEach(add); return; }
+      drawSugg();
+    });
+    box.replaceChildren(
+      h('div', { class: 'tag-row' }, ...tags.map((t, i) => h('span', { class: 'tag on' }, t,
+        h('button', { type: 'button', class: 'tag-x', 'aria-label': 'Remove ' + t, onclick: () => { tags.splice(i, 1); renderTagEditor(box, tags); } }, '×'))), input),
+      sugg);
+    drawSugg();
+  }
+  // On save: anything still typed in the box counts as a tag too.
+  function readTags(box, tags) {
+    const input = box.querySelector('.tag-in');
+    const out = tags.slice();
+    if (input && input.value.trim()) out.push(input.value.replace(/^#/, ''));
+    return canonTags(out);
+  }
+
   function toast(msg) {
     const t = $('#toast');
     t.textContent = msg;
@@ -168,6 +233,7 @@
           if (!Array.isArray(g.notes)) g.notes = [];
           if (!Array.isArray(g.links)) g.links = [];
           g.urls = canonLinks(g); delete g.url;
+          g.tags = canonTags(g.tags);
         });
         s.classes = arr(s.classes).filter(c => c && c.id).map(c => canonClass(c.id, c));
         s.techniques = arr(s.techniques).filter(t => t && t.id && t.name).map(t => canonTech(t.id, t));
@@ -203,7 +269,7 @@
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
   // ---------- navigation ----------
-  let editUrls = [], techUrls = [];
+  let editUrls = [], techUrls = [], editTags = [], techTags = [];
   let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [], editFrom = [], editLevel = '';
   // Where you are on the Games tab: the category list ('home'), one category ('cat'), or everything ('all').
   let lib = { mode: 'home', cat: null };
@@ -216,13 +282,14 @@
   const classDirty = () => !!cdraft && JSON.stringify(cdraft) !== cdraftStart;
 
   const TAB_OF = () => ({
-    library: 'library', detail: gameFrom === 'class' ? 'classes' : 'library',
+    library: 'library', detail: gameFrom === 'class' ? 'classes' : gameFrom === 'tag' ? tagTab : 'library',
+    tag: tagTab, tags: tagTab,
     edit: editingId ? (gameFrom === 'class' ? 'classes' : 'library') : 'new', cats: 'cats', backup: 'backup',
-    classes: 'classes', class: 'classes', classEdit: 'classes', techs: 'classes', tech: 'classes', techEdit: 'classes',
+    classes: 'classes', class: 'classes', classEdit: 'classes', techs: 'classes', tech: techFrom === 'tag' ? tagTab : 'classes', techEdit: 'classes',
     focus: 'classes', focusItem: 'classes', focusEdit: 'classes'
   })[view];
-  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup', classes: 'Classes', class: 'Class', techs: 'Techniques', tech: 'Technique', focus: 'Working on', focusItem: 'Working on' };
-  const BACK_VIEWS = ['detail', 'class', 'classEdit', 'techs', 'tech', 'techEdit', 'focus', 'focusItem', 'focusEdit'];
+  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup', classes: 'Classes', class: 'Class', techs: 'Techniques', tech: 'Technique', focus: 'Working on', focusItem: 'Working on', tags: 'Tags', tag: 'Tag' };
+  const BACK_VIEWS = ['detail', 'class', 'classEdit', 'techs', 'tech', 'techEdit', 'focus', 'focusItem', 'focusEdit', 'tag', 'tags'];
 
   function go(v, opts) {
     if (view === 'classEdit' && v !== 'classEdit' && classDirty() && !confirm('Leave without saving this class?')) return false;
@@ -244,7 +311,8 @@
     ({
       library: renderLibrary, detail: renderDetail, edit: renderEdit, cats: renderCats, backup: renderBackup,
       classes: renderClasses, class: renderClass, classEdit: renderClassEdit, techs: renderTechs,
-      tech: renderTech, techEdit: renderTechEdit, focus: renderFocusList, focusItem: renderFocus, focusEdit: renderFocusEdit
+      tech: renderTech, techEdit: renderTechEdit, focus: renderFocusList, focusItem: renderFocus, focusEdit: renderFocusEdit,
+      tags: renderTags, tag: renderTag
     })[v]();
     window.scrollTo(0, v === 'library' ? libScroll : 0);
     return true;
@@ -253,12 +321,16 @@
   $('#backBtn').addEventListener('click', () => {
     if (view === 'edit' && editingId) { gameId = editingId; go('detail'); }
     else if (view === 'detail' && gameFrom === 'class' && getClass(classId)) go('class');
+    else if (view === 'detail' && gameFrom === 'tag') go('tag');
+    else if (view === 'tag') go(tagPrev);
+    else if (view === 'tags') go(tagsPrev);
     else if (view === 'library') setLib('home');
     else if (view === 'techs' && tlib.mode !== 'home') setTechLib('home');
     else if (view === 'class' || view === 'techs') go('classes');
     else if (view === 'tech') {
       if (techFrom === 'class' && getClass(classId)) go('class');
       else if (techFrom === 'focus' && getFocus(focusId)) go('focusItem');
+      else if (techFrom === 'tag') go('tag');
       else go('techs');
     }
     else if (view === 'focus') go('classes');
@@ -362,7 +434,7 @@
     const q = $('#search').value.trim().toLowerCase();
     const levelOk = g => !levelFilter || g.level === levelFilter;
     const scope = state.games.filter(g => lib.mode !== 'cat' || gcat(g) === lib.cat);
-    const textOk = g => !q || [g.name, g.desc, g.constraints, g.goal, g.coaching, crumb(g), ...g.notes.map(n => n.text)]
+    const textOk = g => !q || [g.name, g.desc, g.constraints, g.goal, g.coaching, crumb(g), ...arr(g.tags), ...g.notes.map(n => n.text)]
       .join(' ').toLowerCase().includes(q);
     const visible = scope.filter(g => levelOk(g) && textOk(g));
     const addBtn = label => h('button', { type: 'button', class: 'primary', onclick: startNew }, label);
@@ -417,6 +489,8 @@
       state.cats.forEach(c => root.append(catRow(c.name, counts[c.id] || 0,
         c.subs.map(s => s.name).join(' · '), () => setLib('cat', c.id))));
       if (counts[NONE]) root.append(catRow('Other', counts[NONE], 'No category', () => setLib('cat', NONE)));
+      const tg = allTags();
+      if (tg.length) root.append(catRow('Browse by tag', tg.length, tagSample(tg), openTags, ' tags'));
       return;
     }
 
@@ -435,9 +509,9 @@
     return g.level ? h('span', { class: 'lvl ' + g.level }, levelName(g.level)) : null;
   }
 
-  function gameCard(g) {
+  function gameCard(g, from) {
     const snip = g.desc || g.constraints || g.goal || g.coaching || '';
-    return h('button', { type: 'button', class: 'game' + (g.level ? ' lv-' + g.level : ''), onclick: () => openGame(g.id) },
+    return h('button', { type: 'button', class: 'game' + (g.level ? ' lv-' + g.level : ''), onclick: () => openGame(g.id, from) },
       h('div', { class: 'game-top' },
         h('span', { class: 'game-name' }, g.name),
         g.notes.length ? h('span', { class: 'pill' }, plural(g.notes.length, 'note')) : null),
@@ -488,6 +562,7 @@
       h('div', { class: 'crumb big' }, crumb(g)),
       h('h2', { class: 'gname' }, g.name),
       g.level ? h('div', { class: 'lvl-line' }, levelPill(g)) : null,
+      tagChips(g),
       h('div', { class: 'meta' }, `Updated ${fmtDay(new Date(g.updated || g.created || Date.now()).toLocaleDateString('en-CA'))}`),
       ...linkButtons(g),
       hasAny
@@ -541,7 +616,7 @@
         if (!pool.length) { list.append(empty(...(none || ['No other games yet', 'Save more games first, then connect them.']))); return; }
         let any = false;
         [...state.cats.map(c => [c.name, c.id]), ['Other', NONE]].forEach(([label, cid]) => {
-          const items = pool.filter(g => gcat(g) === cid && (!q || `${g.name} ${crumb(g)}`.toLowerCase().includes(q))).sort(byName);
+          const items = pool.filter(g => gcat(g) === cid && (!q || `${g.name} ${crumb(g)} ${arr(g.tags).join(' ')}`.toLowerCase().includes(q))).sort(byName);
           if (!items.length) return;
           any = true;
           list.append(h('div', { class: 'group-head' }, h('span', null, label)));
@@ -613,7 +688,8 @@
     const copy = {
       id: uid(), created: Date.now(), updated: Date.now(), notes: [],
       name: g.name + ' (copy)', cat: g.cat, sub: g.sub,
-      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice(), level: g.level || '', urls: arr(g.urls).map(x => ({ url: x.url, label: x.label }))
+      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice(), level: g.level || '', urls: arr(g.urls).map(x => ({ url: x.url, label: x.label })),
+      tags: arr(g.tags).slice()
     };
     state.games.push(copy); save();
     toast('Duplicated');
@@ -629,6 +705,7 @@
     sec('Goal & scoring', g.goal);
     sec('Coaching points & variations', g.coaching);
     sec('Leads to', g.links.map(getGame).filter(Boolean).map(t => t.name).join(', '));
+    sec('Tags', arr(g.tags).join(', '));
     sec('Links', linkLines(g));
     if (withNotes && g.notes.length) {
       parts.push('', 'NOTES');
@@ -717,6 +794,8 @@
     $('#fCoach').value = g.coaching || '';
     editUrls = arr(g.urls).map(x => ({ url: x.url, label: x.label }));
     renderLinkRows($('#fLinks'), editUrls);
+    editTags = arr(g.tags).slice();
+    renderTagEditor($('#fTags'), editTags);
     fillCat(g.cat, g.sub);
     editLinks = (g.links || []).slice();
     editLevel = LEVELS.some(l => l[0] === g.level) ? g.level : '';
@@ -742,6 +821,7 @@
       goal: clean($('#fGoal').value.trim()),
       coaching: clean($('#fCoach').value.trim()),
       urls: readLinkRows($('#fLinks'), editUrls),
+      tags: readTags($('#fTags'), editTags),
       links: editLinks.filter(id => getGame(id) && id !== editingId)
     };
     if (!data.name) { toast('Give the game a name'); $('#fName').focus(); return; }
@@ -1278,7 +1358,7 @@
           if (!q) list.append(empty('No techniques yet', 'Type one in the box above to add it. It will be saved here for next time.'));
           return;
         }
-        const shown = pool.filter(t => (!pcat || gcat(t) === pcat) && (!ql || `${t.name} ${catById(t.cat) ? crumb(t) : ''}`.toLowerCase().includes(ql)));
+        const shown = pool.filter(t => (!pcat || gcat(t) === pcat) && (!ql || `${t.name} ${catById(t.cat) ? crumb(t) : ''} ${arr(t.tags).join(' ')}`.toLowerCase().includes(ql)));
         techGroups(shown).forEach(g => {
           if (g.title) list.append(h('div', { class: 'group-head' }, h('span', null, g.title)));
           g.items.forEach(t => list.append(row(t.name)));
@@ -1320,11 +1400,11 @@
 
   function openTech(id, from) { techId = id; techFrom = from || null; go('tech'); }
 
-  function techRow(t, withSub) {
+  function techRow(t, withSub, from) {
     const n = techUses(t.name);
     const sc = withSub && gsub(t) ? catById(t.cat).subs.find(x => x.id === t.sub).name : '';
     const sub = [sc, t.desc ? t.desc.split('\n')[0] : (sc ? '' : 'No details yet'), n && plural(n, 'class', 'classes')].filter(Boolean).join(' · ');
-    return h('button', { type: 'button', class: 'tech-row', onclick: () => openTech(t.id) },
+    return h('button', { type: 'button', class: 'tech-row', onclick: () => openTech(t.id, from) },
       h('div', { class: 'cc-main' }, h('span', { class: 'tr-name' }, t.name), h('span', { class: 'cc-sub' }, sub)),
       goodLinks(t).length ? h('span', { class: 'link-ico', 'aria-label': 'Has links' }, '↗') : null,
       h('span', { class: 'chev' }, '›'));
@@ -1354,7 +1434,7 @@
 
     const q = $('#techSearch').value.trim().toLowerCase();
     const scope = state.techniques.filter(t => tlib.mode !== 'cat' || gcat(t) === tlib.cat);
-    const visible = scope.filter(t => !q || `${t.name} ${crumb(t)} ${t.desc} ${t.details}`.toLowerCase().includes(q));
+    const visible = scope.filter(t => !q || `${t.name} ${crumb(t)} ${arr(t.tags).join(' ')} ${t.desc} ${t.details}`.toLowerCase().includes(q));
 
     const byCategory = items => [
       ...state.cats.map(c => ({ key: c.id, title: c.name, items: items.filter(t => gcat(t) === c.id) })),
@@ -1395,7 +1475,8 @@
           ? catRow('All techniques', state.techniques.length, 'Everything in one list', () => setTechLib('all'), ' all')
           : empty('No techniques yet', 'Add one here, or add them while planning a class.'),
         ...state.cats.map(c => catRow(c.name, counts[c.id] || 0, c.subs.map(sb => sb.name).join(' · '), () => setTechLib('cat', c.id))),
-        counts[NONE] ? catRow('Other', counts[NONE], 'No category', () => setTechLib('cat', NONE)) : null);
+        counts[NONE] ? catRow('Other', counts[NONE], 'No category', () => setTechLib('cat', NONE)) : null,
+        allTags().length ? catRow('Browse by tag', allTags().length, tagSample(allTags()), openTags, ' tags') : null);
     }
 
     if (tlib.mode === 'all') return groups(byCategory(visible), true, true);
@@ -1414,6 +1495,7 @@
     fill($('#techBody'),
       h('div', { class: 'crumb big' }, catById(t.cat) ? 'Technique · ' + crumb(t) : 'Technique'),
       h('h2', { class: 'gname' }, t.name),
+      tagChips(t),
       h('div', { class: 'meta' }, n ? `Used in ${plural(n, 'class', 'classes')}` : 'Not used in a class yet'),
       ...linkButtons(t),
       t.desc || t.details
@@ -1434,6 +1516,7 @@
     const sec = (l, v) => { if (v) parts.push('', l.toUpperCase(), v); };
     sec('What it is', t.desc);
     sec('Key details', t.details);
+    sec('Tags', arr(t.tags).join(', '));
     sec('Links', linkLines(t));
     return parts.join('\n');
   }
@@ -1451,6 +1534,8 @@
     $('#tDesc').value = t.desc;
     $('#tDetails').value = t.details;
     techUrls = arr(t.urls).map(x => ({ url: x.url, label: x.label }));
+    techTags = arr(t.tags).slice();
+    renderTagEditor($('#tTags'), techTags);
     renderLinkRows($('#tLinks'), techUrls);
     $('#tSave').textContent = techEditing ? 'Save changes' : 'Save technique';
     $('#tDelete').hidden = !techEditing;
@@ -1464,7 +1549,7 @@
     const urls = readLinkRows($('#tLinks'), techUrls);
     if (urls === null) return;
     if (state.techniques.some(x => x.id !== techEditing && sameName(x.name, name))) { toast('That technique is already in the list'); return; }
-    const data = { name, cat: $('#tCat').value || null, sub: $('#tSub').value || null, desc: clean($('#tDesc').value.trim()), details: clean($('#tDetails').value.trim()), urls, updated: Date.now() };
+    const data = { name, cat: $('#tCat').value || null, sub: $('#tSub').value || null, tags: readTags($('#tTags'), techTags), desc: clean($('#tDesc').value.trim()), details: clean($('#tDetails').value.trim()), urls, updated: Date.now() };
     let t;
     if (techEditing) {
       t = getTech(techEditing);
@@ -1502,6 +1587,82 @@
     toast('Technique deleted');
     go('techs');
   });
+
+  // ---------- tags ----------
+  // A tag page shows every technique and game with that tag, whatever their category.
+  let tagName = '', tagPrev = 'library', tagsPrev = 'library', tagTab = 'library';
+  const tagSample = list => list.slice().sort((a, b) => (b.games + b.techs) - (a.games + a.techs)).slice(0, 4).map(t => t.name).join(' · ');
+  const tagCount = t => [t.techs && plural(t.techs, 'technique'), t.games && plural(t.games, 'game')].filter(Boolean).join(' · ');
+
+  function openTag(name) {
+    if (view !== 'tag') { tagPrev = view; tagTab = TAB_OF() || 'library'; }
+    tagName = name;
+    go('tag');
+  }
+  function openTags() {
+    tagsPrev = view; tagTab = TAB_OF() || 'library';
+    $('#tagSearch').value = '';
+    go('tags');
+  }
+  function tagChips(o) {
+    const list = arr(o.tags);
+    if (!list.length) return null;
+    return h('div', { class: 'tag-row show' }, ...list.map(t => h('button', { type: 'button', class: 'tag', onclick: () => openTag(t) }, t)));
+  }
+
+  function renderTags() {
+    const q = $('#tagSearch').value.trim().toLowerCase();
+    const all = allTags();
+    const list = all.filter(t => !q || t.name.toLowerCase().includes(q));
+    $('#tagSearch').hidden = all.length < 8 && !q;
+    if (!all.length) return fill($('#tagList'), empty('No tags yet', 'Add tags when you edit a game or technique.'));
+    if (!list.length) return fill($('#tagList'), empty('No matches', 'Try a different search.'));
+    fill($('#tagList'), ...list.map(t => catRow(t.name, t.games + t.techs, tagCount(t), () => openTag(t.name))));
+  }
+  $('#tagSearch').addEventListener('input', renderTags);
+
+  function renderTag() {
+    const techs = state.techniques.filter(t => hasTag(t, tagName)).sort(byName);
+    const games = state.games.filter(g => hasTag(g, tagName)).sort(byName);
+    const known = allTags().find(t => t.name.toLowerCase() === tagName.toLowerCase());
+    if (known) tagName = known.name;
+    $('#title').textContent = tagName;
+    const head = (label, n) => h('div', { class: 'group-head' }, h('span', null, label), h('span', { class: 'c' }, n));
+    fill($('#tagBody'),
+      !techs.length && !games.length ? empty('Nothing has this tag now', 'It may have been removed on another device.') : null,
+      techs.length ? head('Techniques', techs.length) : null,
+      techs.length ? h('div', { class: 'card list techs' }, techs.map(t => techRow(t, false, 'tag'))) : null,
+      games.length ? head('Games', games.length) : null,
+      ...games.map(g => gameCard(g, 'tag')),
+      techs.length || games.length ? h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'secondary', onclick: renameTag }, 'Rename this tag'),
+        h('button', { type: 'button', class: 'danger-link', onclick: removeTag }, 'Remove this tag from everything')) : null);
+  }
+  // Rename (or merge into another tag by giving its name) on every game and technique.
+  function renameTag() {
+    const v = prompt('New name for this tag', tagName);
+    const n = v == null ? '' : v.trim().replace(/\s+/g, ' ').replace(/^#/, '').slice(0, 40);
+    if (!n || n === tagName) return;
+    const other = allTags().find(t => t.name.toLowerCase() === n.toLowerCase() && t.name.toLowerCase() !== tagName.toLowerCase());
+    const target = other ? other.name : n;
+    [...state.games, ...state.techniques].forEach(o => {
+      if (!hasTag(o, tagName)) return;
+      o.tags = canonTags(o.tags.map(t => (t.toLowerCase() === tagName.toLowerCase() ? target : t)));
+      o.updated = Date.now();
+    });
+    save();
+    tagName = target;
+    toast(other ? `Merged into ${target}` : 'Tag renamed');
+    renderTag();
+  }
+  function removeTag() {
+    const items = [...state.games, ...state.techniques].filter(o => hasTag(o, tagName));
+    if (!confirm(`Remove the tag "${tagName}" from ${plural(items.length, 'item')}? The games and techniques stay.`)) return;
+    items.forEach(o => { o.tags = o.tags.filter(t => t.toLowerCase() !== tagName.toLowerCase()); o.updated = Date.now(); });
+    save();
+    toast('Tag removed');
+    go(tagPrev === 'tag' ? 'library' : tagPrev);
+  }
 
   // ---------- working on ----------
   // Personal training focus points: a detail in a technique, a concept, or anything else.
@@ -1781,7 +1942,7 @@
       level: LEVELS.some(l => l[0] === b.level) ? b.level : '',
       desc: clean(b.desc), constraints: clean(b.constraints), goal: clean(b.goal), coaching: clean(b.coaching),
       urls: canonLinks(b).map(x => ({ url: safeUrl(x.url), label: x.label })).filter(x => x.url),
-      links: (Array.isArray(b.links) ? b.links : []).filter(Boolean).map(String),
+      links: (Array.isArray(b.links) ? b.links : []).filter(Boolean).map(String), tags: canonTags(b.tags),
       created: Number(b.created) || Date.now(), updated: Number(b.updated) || Number(b.created) || 0,
       notes: (Array.isArray(b.notes) ? b.notes : []).filter(n => n && n.text).map(n => ({
         id: String(n.id || uid()), ts: Number(n.ts) || 0, date: /^\d{4}-\d{2}-\d{2}$/.test(n.date) ? n.date : todayISO(), text: String(n.text)
@@ -1864,7 +2025,7 @@
     id: String(id), name: str(d.name), cat: d.cat || null, sub: d.sub || null,
     level: LEVELS.some(l => l[0] === d.level) ? d.level : '',
     desc: str(d.desc), constraints: str(d.constraints), goal: str(d.goal), coaching: str(d.coaching), urls: canonLinks(d),
-    links: Array.isArray(d.links) ? d.links.map(String) : [],
+    tags: canonTags(d.tags), links: Array.isArray(d.links) ? d.links.map(String) : [],
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
   const canonNote = (gid, d) => ({ gameId: String(gid), text: str(d.text), date: str(d.date), ts: Number(d.ts) || 0 });
@@ -2017,6 +2178,8 @@
       renderFocus();
       if (keep) { const n = $('#checkInput'); n.value = keep; autosize(n); }
     } else if (view === 'focus') renderFocusList();
+    else if (view === 'tag') renderTag();
+    else if (view === 'tags') { if (document.activeElement !== $('#tagSearch')) renderTags(); }
     else if (view === 'classes') renderClasses();
     else if (view === 'techs') {
       const a = document.activeElement;

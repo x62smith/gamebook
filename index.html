@@ -57,6 +57,11 @@
         <div class="chips" id="levelChips"></div>
       </div>
 
+      <div class="field">
+        <span>Tags <em>optional: words to find it by, like Underhook</em></span>
+        <div class="tag-edit" id="fTags"></div>
+      </div>
+
       <label class="field">
         <span>Setup / description</span>
         <textarea id="fDesc" rows="3" placeholder="How is the game set up? Starting position, space, partner roles, how long a round runs."></textarea>
@@ -139,6 +144,10 @@
         <span>Subcategory</span>
         <select id="tSub"></select>
       </label>
+      <div class="field">
+        <span>Tags <em>optional: words to find it by, like Underhook</em></span>
+        <div class="tag-edit" id="tTags"></div>
+      </div>
       <label class="field">
         <span>What it is</span>
         <textarea id="tDesc" rows="3" placeholder="A short explanation: the position, what it does, when to use it."></textarea>
@@ -165,6 +174,15 @@
   </section>
   <section id="view-focusEdit" class="view">
     <div id="focusForm"></div>
+  </section>
+
+  <!-- TAGS: all tags, and one tag -->
+  <section id="view-tags" class="view">
+    <input type="search" id="tagSearch" placeholder="Search tags" enterkeyhint="search">
+    <div id="tagList"></div>
+  </section>
+  <section id="view-tag" class="view">
+    <div id="tagBody"></div>
   </section>
 
   <!-- CATEGORIES -->

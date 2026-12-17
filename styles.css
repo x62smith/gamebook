@@ -512,3 +512,20 @@ input::-webkit-date-and-time-value { text-align: left; }
 .pick-tech > span:first-child { flex: 1; min-width: 0; }
 .pick-tech.empty > span:first-child { color: var(--muted); }
 .gname.as-text { font-size: 22px; line-height: 1.3; white-space: pre-wrap; }
+
+/* Tags */
+.tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tag-row.show { margin: 4px 0 8px; }
+.tag {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600;
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface2); color: var(--text);
+}
+.tag-row.show .tag::before { content: '#'; color: var(--muted); font-weight: 500; }
+.tag:active { opacity: .7; }
+.tag.on { padding-right: 4px; border-color: rgba(232,176,74,.45); background: rgba(232,176,74,.10); }
+.tag-x { background: none; border: 0; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 4px; }
+.tag.sugg { background: transparent; color: var(--muted); font-weight: 500; }
+.tag-edit .tag-in { flex: 1 1 140px; min-width: 120px; }
+.tag-sugg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tag-sugg:empty { display: none; }
+.cat-card.tags { border-style: dashed; }

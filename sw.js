@@ -1,6 +1,6 @@
 // Caches the app so it opens instantly and works with no signal.
 // When you change any app file, bump this version so phones pick up the update.
-const CACHE = 'gamebook-v19';
+const CACHE = 'gamebook-v20';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './firebase-config.js', './sync.js', './icon-180.png', './icon-192.png', './icon-512.png'
