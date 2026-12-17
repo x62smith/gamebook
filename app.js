@@ -69,7 +69,29 @@
     blocks: arr(d.blocks).filter(b => b && typeof b === 'object').map(canonBlock),
     notes: str(d.notes), created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
-  const canonTech = (id, d) => ({ id: String(id), name: str(d.name), created: Number(d.created) || 0 });
+  const canonTech = (id, d) => ({
+    id: String(id), name: str(d.name), desc: str(d.desc), details: str(d.details), url: str(d.url),
+    created: Number(d.created) || 0, updated: Number(d.updated) || 0
+  });
+
+  // Links: only web addresses (http/https). "youtube.com/x" becomes "https://youtube.com/x".
+  function safeUrl(v) {
+    try { const u = new URL(str(v)); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch (e) { return ''; }
+  }
+  function normUrl(v) { // '' = no link, null = not a valid link
+    v = str(v).trim();
+    if (!v) return '';
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(v)) v = 'https://' + v;
+    const u = safeUrl(v);
+    return u && /\./.test(new URL(u).hostname) ? u : null;
+  }
+  function linkButton(url) {
+    let host = '';
+    try { host = new URL(url).hostname.replace(/^www\./, ''); } catch (e) { /* ignore */ }
+    return h('a', { class: 'link-btn', href: url, target: '_blank', rel: 'noopener noreferrer' },
+      h('span', { class: 'lb-main' }, h('span', { class: 'lb-title' }, 'Open link'), h('span', { class: 'lb-host' }, host)),
+      h('span', { class: 'lb-ico' }, '↗'));
+  }
   const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
   const empty = (title, text, btn) => h('div', { class: 'empty' }, h('b', null, title), text, btn || null);
 
@@ -135,10 +157,10 @@
   const TAB_OF = () => ({
     library: 'library', detail: gameFrom === 'class' ? 'classes' : 'library',
     edit: editingId ? (gameFrom === 'class' ? 'classes' : 'library') : 'new', cats: 'cats', backup: 'backup',
-    classes: 'classes', class: 'classes', classEdit: 'classes', techs: 'classes'
+    classes: 'classes', class: 'classes', classEdit: 'classes', techs: 'classes', tech: 'classes', techEdit: 'classes'
   })[view];
-  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup', classes: 'Classes', class: 'Class', techs: 'Techniques' };
-  const BACK_VIEWS = ['detail', 'class', 'classEdit', 'techs'];
+  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup', classes: 'Classes', class: 'Class', techs: 'Techniques', tech: 'Technique' };
+  const BACK_VIEWS = ['detail', 'class', 'classEdit', 'techs', 'tech', 'techEdit'];
 
   function go(v, opts) {
     if (view === 'classEdit' && v !== 'classEdit' && classDirty() && !confirm('Leave without saving this class?')) return false;
@@ -148,16 +170,18 @@
     document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === 'view-' + v));
     document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === TAB_OF()));
     $('#title').textContent = v === 'edit' ? (editingId ? 'Edit game' : 'New game')
-      : v === 'classEdit' ? (classEditing ? 'Edit class' : 'Plan a class') : TITLES[v];
+      : v === 'classEdit' ? (classEditing ? 'Edit class' : 'Plan a class')
+      : v === 'techEdit' ? (techEditing ? 'Edit technique' : 'New technique') : TITLES[v];
     const hasBack = BACK_VIEWS.includes(v) || (v === 'edit' && editingId);
     $('#backBtn').hidden = !hasBack;
     $('.topbar').classList.toggle('has-back', !!hasBack);
-    const top = { detail: 'Edit', class: 'Edit', classEdit: 'Save' }[v];
+    const top = { detail: 'Edit', class: 'Edit', classEdit: 'Save', tech: 'Edit', techEdit: 'Save' }[v];
     $('#topAction').hidden = !top;
     if (top) $('#topAction').textContent = top;
     ({
       library: renderLibrary, detail: renderDetail, edit: renderEdit, cats: renderCats, backup: renderBackup,
-      classes: renderClasses, class: renderClass, classEdit: renderClassEdit, techs: renderTechs
+      classes: renderClasses, class: renderClass, classEdit: renderClassEdit, techs: renderTechs,
+      tech: renderTech, techEdit: renderTechEdit
     })[v]();
     window.scrollTo(0, v === 'library' ? libScroll : 0);
     return true;
@@ -168,6 +192,8 @@
     else if (view === 'detail' && gameFrom === 'class' && getClass(classId)) go('class');
     else if (view === 'library') setLib('home');
     else if (view === 'class' || view === 'techs') go('classes');
+    else if (view === 'tech') { if (techFrom === 'class' && getClass(classId)) go('class'); else go('techs'); }
+    else if (view === 'techEdit') { if (techEditing && getTech(techEditing)) { techId = techEditing; go('tech'); } else go('techs'); }
     else if (view === 'classEdit') {
       if (classEditing && getClass(classEditing)) { classId = classEditing; go('class'); }
       else go('classes');
@@ -178,6 +204,8 @@
     if (view === 'detail') startEdit(gameId);
     else if (view === 'class') editClass(classId);
     else if (view === 'classEdit') saveClass();
+    else if (view === 'tech') startTechEdit(techId);
+    else if (view === 'techEdit') saveTech();
   });
   document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => {
     const t = b.dataset.tab;
@@ -385,6 +413,7 @@
       h('h2', { class: 'gname' }, g.name),
       g.level ? h('div', { class: 'lvl-line' }, levelPill(g)) : null,
       h('div', { class: 'meta' }, `Updated ${fmtDay(new Date(g.updated || g.created || Date.now()).toLocaleDateString('en-CA'))}`),
+      safeUrl(g.url) ? linkButton(safeUrl(g.url)) : null,
       hasAny
         ? h('div', { class: 'card blocks' },
             block('Setup / description', g.desc), block('Constraints & rules', g.constraints),
@@ -508,7 +537,7 @@
     const copy = {
       id: uid(), created: Date.now(), updated: Date.now(), notes: [],
       name: g.name + ' (copy)', cat: g.cat, sub: g.sub,
-      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice(), level: g.level || ''
+      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice(), level: g.level || '', url: g.url || ''
     };
     state.games.push(copy); save();
     toast('Duplicated');
@@ -524,6 +553,7 @@
     sec('Goal & scoring', g.goal);
     sec('Coaching points & variations', g.coaching);
     sec('Leads to', g.links.map(getGame).filter(Boolean).map(t => t.name).join(', '));
+    sec('Link', safeUrl(g.url));
     if (withNotes && g.notes.length) {
       parts.push('', 'NOTES');
       g.notes.slice().sort((a, b) => a.ts - b.ts).forEach(n => parts.push(`- ${fmtDay(n.date)}: ${n.text}`));
@@ -607,6 +637,7 @@
     $('#fCons').value = g.constraints || '';
     $('#fGoal').value = g.goal || '';
     $('#fCoach').value = g.coaching || '';
+    $('#fUrl').value = g.url || '';
     fillCat(g.cat, g.sub);
     editLinks = (g.links || []).slice();
     editLevel = LEVELS.some(l => l[0] === g.level) ? g.level : '';
@@ -631,9 +662,11 @@
       constraints: clean($('#fCons').value.trim()),
       goal: clean($('#fGoal').value.trim()),
       coaching: clean($('#fCoach').value.trim()),
+      url: normUrl($('#fUrl').value),
       links: editLinks.filter(id => getGame(id) && id !== editingId)
     };
     if (!data.name) { toast('Give the game a name'); $('#fName').focus(); return; }
+    if (data.url === null) { toast("That link doesn't look right"); $('#fUrl').focus(); return; }
     if (editingId && !getGame(editingId)) {
       toast('This game was removed on another device');
       editingId = null; go('library'); return;
@@ -899,7 +932,12 @@
         h('span', { class: 'cb-name' }, b.label || 'Block'),
         h('span', { class: 'cb-time' }, [time, `${b.minutes} min`].filter(Boolean).join(' · '))),
       b.techs.length ? h('div', { class: 'cb-sec' }, h('div', { class: 'label' }, 'Techniques'),
-        h('ul', { class: 'tech-list' }, b.techs.map(t => h('li', null, t)))) : null,
+        h('ul', { class: 'tech-list' }, b.techs.map(n => {
+          const t = techByName(n);
+          if (!t) return h('li', null, n);
+          return h('li', null, h('button', { type: 'button', class: 'tech-open', onclick: () => openTech(t.id, 'class') },
+            h('span', null, t.name), safeUrl(t.url) ? h('span', { class: 'link-ico' }, '↗') : null, h('span', { class: 'chev' }, '›')));
+        }))) : null,
       games.length ? h('div', { class: 'cb-sec cb-games' }, h('div', { class: 'label' }, 'Games'),
         games.map(g => h('button', { type: 'button', class: 'cb-game', onclick: () => openGame(g.id, 'class') },
           h('div', { class: 'lr-main' }, h('span', { class: 'lr-name' }, g.name), h('span', { class: 'crumb' }, crumb(g))),
@@ -952,8 +990,8 @@
     const times = blockTimes(c);
     c.blocks.forEach((b, i) => {
       lines.push('', `${(b.label || 'Block').toUpperCase()} · ${b.minutes} min${times[i] ? ` (${times[i]})` : ''}`);
-      b.techs.forEach(t => lines.push(`- ${t}`));
-      b.games.map(getGame).filter(Boolean).forEach(g => lines.push(`- Game: ${g.name}`));
+      b.techs.forEach(n => { const t = techByName(n), u = t && safeUrl(t.url); lines.push(`- ${n}${u ? ` (${u})` : ''}`); });
+      b.games.map(getGame).filter(Boolean).forEach(g => { const u = safeUrl(g.url); lines.push(`- Game: ${g.name}${u ? ` (${u})` : ''}`); });
       if (b.text) lines.push(b.text);
     });
     return lines.join('\n');
@@ -1108,7 +1146,9 @@
       }
       function row(n) {
         const check = h('span', { class: 'check' });
-        const btn = h('button', { type: 'button', class: 'pick-row' }, check, h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, n)));
+        const t = techByName(n);
+        const btn = h('button', { type: 'button', class: 'pick-row' }, check, h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, n),
+          t && t.desc ? h('span', { class: 'crumb clamp1' }, t.desc.split('\n')[0]) : null));
         const paint = () => { const on = isOn(n); btn.classList.toggle('on', on); check.textContent = on ? '✓' : ''; };
         btn.addEventListener('click', () => {
           const i = chosen.findIndex(x => sameName(x, n));
@@ -1150,48 +1190,121 @@
     });
   }
 
-  // Technique list: rename (updates classes that use it), delete, add.
-  function renderTechs() {
-    const root = $('#techList');
-    const uses = n => state.classes.filter(c => c.blocks.some(b => b.techs.some(t => sameName(t, n)))).length;
-    const list = state.techniques.slice().sort(byName);
-    if (!list.length) return root.replaceChildren(empty('No techniques yet', 'Add one below, or add them while planning a class.'));
-    root.replaceChildren(h('div', { class: 'card list techs' }, list.map(t => {
-      const input = h('input', { class: 'name-input', type: 'text', value: t.name, 'aria-label': 'Technique name', autocapitalize: 'sentences', enterkeyhint: 'done' });
-      input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
-      input.addEventListener('change', () => {
-        const v = tidy(input.value), old = t.name;
-        if (!v || v === old) { input.value = old; return; }
-        if (state.techniques.some(x => x.id !== t.id && sameName(x.name, v))) { input.value = old; return toast('Already in the list'); }
-        t.name = v;
-        state.classes.filter(isMine).forEach(c => {
-          let hit = false;
-          c.blocks.forEach(b => { b.techs = b.techs.map(x => (sameName(x, old) ? (hit = true, v) : x)); });
-          if (hit) c.updated = Date.now();
-        });
-        save(); toast('Renamed');
-      });
-      const n = uses(t.name);
-      return h('div', { class: 'cat-row' }, input,
-        h('span', { class: 'count' }, n ? plural(n, 'class', 'classes') : ''),
-        h('button', {
-          type: 'button', class: 'icon-btn', 'aria-label': `Delete ${t.name}`, onclick: () => {
-            if (!confirm(`Remove "${t.name}" from your technique list?${n ? ' Classes that use it keep it.' : ''}`)) return;
-            state.techniques = state.techniques.filter(x => x.id !== t.id);
-            save(); renderTechs();
-          }
-        }, '×'));
-    })));
+  // Technique list, technique page and technique editor.
+  // Classes store technique NAMES; the list adds what it is, key details and a link.
+  const techByName = n => state.techniques.find(t => sameName(t.name, n)) || null;
+  const getTech = id => state.techniques.find(t => t.id === id) || null;
+  const techUses = n => state.classes.filter(c => c.blocks.some(b => b.techs.some(t => sameName(t, n)))).length;
+  let techId = null, techEditing = null, techFrom = null;
+
+  function openTech(id, from) { techId = id; techFrom = from || null; go('tech'); }
+
+  function techRow(t) {
+    const n = techUses(t.name);
+    const sub = [t.desc ? t.desc.split('\n')[0] : 'No details yet', n && plural(n, 'class', 'classes')].filter(Boolean).join(' · ');
+    return h('button', { type: 'button', class: 'tech-row', onclick: () => openTech(t.id) },
+      h('div', { class: 'cc-main' }, h('span', { class: 'tr-name' }, t.name), h('span', { class: 'cc-sub' }, sub)),
+      safeUrl(t.url) ? h('span', { class: 'link-ico', 'aria-label': 'Has a link' }, '↗') : null,
+      h('span', { class: 'chev' }, '›'));
   }
 
-  $('#addTechForm').addEventListener('submit', ev => {
-    ev.preventDefault();
-    const v = tidy($('#newTech').value);
-    if (!v) return;
-    if (state.techniques.some(t => sameName(t.name, v))) return toast('Already in the list');
-    state.techniques.push({ id: uid(), name: v, created: Date.now() });
-    save(); $('#newTech').value = ''; renderTechs();
-    toast('Technique added');
+  function renderTechs() {
+    const q = $('#techSearch').value.trim().toLowerCase();
+    const list = state.techniques.slice().sort(byName)
+      .filter(t => !q || `${t.name} ${t.desc} ${t.details}`.toLowerCase().includes(q));
+    $('#techSearch').hidden = state.techniques.length < 6 && !q;
+    if (!state.techniques.length) return fill($('#techList'), empty('No techniques yet', 'Add one here, or add them while planning a class.'));
+    if (!list.length) return fill($('#techList'), empty('No matches', 'Try a different search.'));
+    fill($('#techList'), h('div', { class: 'card list techs' }, list.map(techRow)));
+  }
+  $('#techSearch').addEventListener('input', renderTechs);
+  $('#addTechBtn').addEventListener('click', () => startTechEdit(null));
+
+  function renderTech() {
+    const t = getTech(techId);
+    if (!t) return go('techs');
+    const n = techUses(t.name);
+    const url = safeUrl(t.url);
+    fill($('#techBody'),
+      h('div', { class: 'crumb big' }, 'Technique'),
+      h('h2', { class: 'gname' }, t.name),
+      h('div', { class: 'meta' }, n ? `Used in ${plural(n, 'class', 'classes')}` : 'Not used in a class yet'),
+      url ? linkButton(url) : null,
+      t.desc || t.details
+        ? h('div', { class: 'card blocks' }, block('What it is', t.desc), block('Key details', t.details))
+        : h('div', { class: 'card muted-card' }, 'No details yet. Tap Edit to explain the technique and add a link.'),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'secondary', onclick: () => shareText(t.name, techToText(t)) }, 'Share as text')));
+  }
+
+  function techToText(t) {
+    const parts = [t.name];
+    const sec = (l, v) => { if (v) parts.push('', l.toUpperCase(), v); };
+    sec('What it is', t.desc);
+    sec('Key details', t.details);
+    sec('Link', safeUrl(t.url));
+    return parts.join('\n');
+  }
+
+  function startTechEdit(id) {
+    techEditing = id;
+    go('techEdit');
+  }
+
+  function renderTechEdit() {
+    const t = techEditing ? getTech(techEditing) : { name: '', desc: '', details: '', url: '' };
+    if (!t) return go('techs');
+    $('#tName').value = t.name;
+    $('#tDesc').value = t.desc;
+    $('#tDetails').value = t.details;
+    $('#tUrl').value = t.url;
+    $('#tSave').textContent = techEditing ? 'Save changes' : 'Save technique';
+    $('#tDelete').hidden = !techEditing;
+    ['#tDesc', '#tDetails'].forEach(s => autosize($(s)));
+  }
+  ['#tDesc', '#tDetails'].forEach(s => $(s).addEventListener('input', e => autosize(e.target)));
+
+  function saveTech() {
+    const name = tidy($('#tName').value);
+    if (!name) { toast('Give the technique a name'); $('#tName').focus(); return; }
+    const url = normUrl($('#tUrl').value);
+    if (url === null) { toast("That link doesn't look right"); $('#tUrl').focus(); return; }
+    if (state.techniques.some(x => x.id !== techEditing && sameName(x.name, name))) { toast('That technique is already in the list'); return; }
+    const data = { name, desc: clean($('#tDesc').value.trim()), details: clean($('#tDetails').value.trim()), url, updated: Date.now() };
+    let t;
+    if (techEditing) {
+      t = getTech(techEditing);
+      if (!t) { toast('This technique was removed on another device'); techEditing = null; return go('techs'); }
+      const old = t.name;
+      Object.assign(t, data);
+      // Renaming: update your own classes that use the old name.
+      if (old !== name) state.classes.filter(isMine).forEach(c => {
+        let hit = false;
+        c.blocks.forEach(b => { b.techs = b.techs.map(x => (sameName(x, old) ? (hit = true, name) : x)); });
+        if (hit) c.updated = Date.now();
+      });
+    } else {
+      t = canonTech(uid(), Object.assign({ created: Date.now() }, data));
+      state.techniques.push(t);
+    }
+    save();
+    document.activeElement && document.activeElement.blur();
+    toast('Saved');
+    techEditing = null;
+    techId = t.id;
+    go('tech');
+  }
+  $('#techForm').addEventListener('submit', ev => { ev.preventDefault(); saveTech(); });
+  $('#tDelete').addEventListener('click', () => {
+    const t = getTech(techEditing);
+    if (!t) return;
+    const n = techUses(t.name);
+    if (!confirm(`Delete "${t.name}" from the technique list?${n ? ' Classes that use it keep the name.' : ''}`)) return;
+    state.techniques = state.techniques.filter(x => x.id !== t.id);
+    save();
+    techEditing = null; techId = null;
+    toast('Technique deleted');
+    go('techs');
   });
 
   // ---------- backup ----------
@@ -1246,6 +1359,7 @@
       cat: b.cat || null, sub: b.sub || null,
       level: LEVELS.some(l => l[0] === b.level) ? b.level : '',
       desc: clean(b.desc), constraints: clean(b.constraints), goal: clean(b.goal), coaching: clean(b.coaching),
+      url: safeUrl(b.url),
       links: (Array.isArray(b.links) ? b.links : []).filter(Boolean).map(String),
       created: Number(b.created) || Date.now(), updated: Number(b.updated) || Number(b.created) || 0,
       notes: (Array.isArray(b.notes) ? b.notes : []).filter(n => n && n.text).map(n => ({
@@ -1286,7 +1400,9 @@
       });
       arr(data.techniques).forEach(bt => {
         if (!bt || !bt.id || !bt.name) return;
-        if (!state.techniques.some(t => t.id === String(bt.id) || sameName(t.name, String(bt.name)))) state.techniques.push(canonTech(bt.id, bt));
+        const t = canonTech(bt.id, bt), lt = getTech(t.id);
+        if (lt) { if (t.updated > lt.updated) Object.assign(lt, t); }
+        else if (!techByName(t.name)) state.techniques.push(t);
       });
       save(); renderBackup();
       const parts = [added + updated && plural(added + updated, 'game'), nClasses && plural(nClasses, 'class', 'classes')].filter(Boolean);
@@ -1319,7 +1435,7 @@
   const canonGame = (id, d) => ({
     id: String(id), name: str(d.name), cat: d.cat || null, sub: d.sub || null,
     level: LEVELS.some(l => l[0] === d.level) ? d.level : '',
-    desc: str(d.desc), constraints: str(d.constraints), goal: str(d.goal), coaching: str(d.coaching),
+    desc: str(d.desc), constraints: str(d.constraints), goal: str(d.goal), coaching: str(d.coaching), url: str(d.url),
     links: Array.isArray(d.links) ? d.links.map(String) : [],
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
@@ -1386,7 +1502,7 @@
     for (const p in local) {
       if (p === 'meta/cats') continue;
       if (!(p in out)) out[p] = local[p];
-      else if ((p.startsWith('games/') || p.startsWith('classes/')) && local[p].updated > out[p].updated) out[p] = local[p];
+      else if (/^(games|classes|techniques)\//.test(p) && local[p].updated > out[p].updated) out[p] = local[p];
     }
     const lc = local['meta/cats'] && local['meta/cats'].cats;
     const rc = remote['meta/cats'] && remote['meta/cats'].cats;
@@ -1430,7 +1546,7 @@
   }
 
   function rerenderAfterRemote() {
-    if (view === 'edit' || view === 'classEdit') return; // never disturb a form someone is typing in
+    if (view === 'edit' || view === 'classEdit' || view === 'techEdit') return; // never disturb a form someone is typing in
     const y = window.scrollY;
     if (view === 'detail') {
       if (!getGame(gameId)) { toast('This game was removed on another device'); return go('library'); }
@@ -1449,10 +1565,12 @@
         if (document.activeElement === box) return;
         const keep = box.value; renderClass(); const n = $('#classNotes'); n.value = keep; autosize(n);
       } else renderClass();
+    } else if (view === 'tech') {
+      if (!getTech(techId)) { toast('This technique was removed on another device'); return go('techs'); }
+      renderTech();
     } else if (view === 'classes') renderClasses();
     else if (view === 'techs') {
       const a = document.activeElement;
-      if (a && a.closest && a.closest('#view-techs') && a.tagName === 'INPUT') return;
       renderTechs();
     } else if (view === 'library') renderLibrary();
     else if (view === 'backup') renderBackup();

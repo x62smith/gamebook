@@ -434,3 +434,34 @@ input::-webkit-date-and-time-value { text-align: left; }
 /* Coaches */
 .chips.scope { margin: 14px 0 2px; }
 .coach-line { color: var(--muted); font-size: 14px; margin: -2px 0 2px; }
+
+/* Links (games and techniques) */
+.link-btn {
+  display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--text);
+  background: rgba(232,176,74,.07); border: 1px solid rgba(232,176,74,.40); border-radius: var(--radius);
+  padding: 12px 16px; margin-bottom: 14px;
+}
+.link-btn:active { transform: scale(.98); background: rgba(232,176,74,.12); }
+.lb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lb-title { font-weight: 700; color: var(--accent); }
+.lb-host { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-ico { flex: none; color: var(--accent); font-size: 20px; font-weight: 700; }
+.link-ico { flex: none; color: var(--accent); font-weight: 700; font-size: 14px; }
+
+/* Technique list + class page technique rows */
+#addTechBtn { margin-bottom: 14px; }
+.tech-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  background: none; border: 0; border-bottom: 1px solid var(--border); padding: 12px 16px;
+}
+.tech-row:last-child { border-bottom: 0; }
+.tech-row:active { background: var(--surface2); }
+.tr-name { font-weight: 600; font-size: 16px; }
+.tech-open {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  background: none; border: 0; padding: 2px 0; font-size: 16px;
+}
+.tech-open > span:first-child { flex: 1; min-width: 0; }
+.tech-open:active { opacity: .7; }
+.clamp1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-main { flex: 1; }

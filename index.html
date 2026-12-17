@@ -73,6 +73,10 @@
         <span>Coaching points &amp; variations</span>
         <textarea id="fCoach" rows="3" placeholder="What to look for, questions to ask, ways to make it easier or harder."></textarea>
       </label>
+      <label class="field">
+        <span>Link <em>optional</em></span>
+        <input type="url" id="fUrl" placeholder="A video or page that explains the game" autocapitalize="none" autocorrect="off" inputmode="url" enterkeyhint="done">
+      </label>
 
       <div class="field">
         <span>Leads to <em>optional</em></span>
@@ -108,11 +112,38 @@
 
   <!-- TECHNIQUE LIST -->
   <section id="view-techs" class="view">
-    <p class="hint first">Techniques you add while planning a class are saved here so you can pick them again. Tap a name to edit it.</p>
+    <button type="button" class="primary plan-btn" id="addTechBtn">+ Add a technique</button>
+    <input type="search" id="techSearch" placeholder="Search techniques" enterkeyhint="search">
     <div id="techList"></div>
-    <form id="addTechForm" class="inline-add">
-      <input id="newTech" placeholder="Add a technique" autocapitalize="sentences" enterkeyhint="done">
-      <button type="submit" class="small-btn">Add</button>
+    <p class="hint">Techniques you add while planning a class are saved here too. Tap one to explain it and add a link.</p>
+  </section>
+
+  <!-- ONE TECHNIQUE -->
+  <section id="view-tech" class="view">
+    <div id="techBody"></div>
+  </section>
+
+  <!-- NEW / EDIT TECHNIQUE -->
+  <section id="view-techEdit" class="view">
+    <form id="techForm" autocomplete="off" novalidate>
+      <label class="field">
+        <span>Name</span>
+        <input type="text" id="tName" placeholder="e.g. Knee shield sweep" autocapitalize="sentences" enterkeyhint="next">
+      </label>
+      <label class="field">
+        <span>What it is</span>
+        <textarea id="tDesc" rows="3" placeholder="A short explanation: the position, what it does, when to use it."></textarea>
+      </label>
+      <label class="field">
+        <span>Key details</span>
+        <textarea id="tDetails" rows="3" placeholder="The details that make it work: grips, angles, common mistakes."></textarea>
+      </label>
+      <label class="field">
+        <span>Link <em>optional</em></span>
+        <input type="url" id="tUrl" placeholder="e.g. a YouTube video" autocapitalize="none" autocorrect="off" inputmode="url" enterkeyhint="done">
+      </label>
+      <button type="submit" class="primary" id="tSave">Save technique</button>
+      <button type="button" class="danger-link" id="tDelete" hidden>Delete this technique</button>
     </form>
   </section>
 
