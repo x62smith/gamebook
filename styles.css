@@ -475,3 +475,5 @@ input::-webkit-date-and-time-value { text-align: left; }
 .url-fields .url-label:focus { border-top: 1px solid var(--accent); margin-top: -1px; }
 .url-row .icon-btn { padding: 14px 8px; }
 .link-btn + .link-btn { margin-top: -6px; }
+.chips.pick-cats { margin: 2px 0 10px; }
+.cat-row .count { white-space: pre-line; text-align: right; line-height: 1.25; font-size: 12px; }

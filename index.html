@@ -47,7 +47,7 @@
         <span>Category</span>
         <select id="fCat"></select>
       </label>
-      <label class="field" id="subWrap">
+      <label class="field" id="fSubWrap">
         <span>Subcategory</span>
         <select id="fSub"></select>
       </label>
@@ -131,6 +131,14 @@
         <input type="text" id="tName" placeholder="e.g. Knee shield sweep" autocapitalize="sentences" enterkeyhint="next">
       </label>
       <label class="field">
+        <span>Category</span>
+        <select id="tCat"></select>
+      </label>
+      <label class="field" id="tSubWrap">
+        <span>Subcategory</span>
+        <select id="tSub"></select>
+      </label>
+      <label class="field">
         <span>What it is</span>
         <textarea id="tDesc" rows="3" placeholder="A short explanation: the position, what it does, when to use it."></textarea>
       </label>
@@ -149,7 +157,7 @@
 
   <!-- CATEGORIES -->
   <section id="view-cats" class="view">
-    <p class="hint first">Edit a name by tapping it. Use the arrows to reorder.</p>
+    <p class="hint first">Games and techniques share these categories. Edit a name by tapping it. Use the arrows to reorder.</p>
     <div id="catList"></div>
     <form id="addCatForm" class="inline-add">
       <input id="newCat" placeholder="Add a category" autocapitalize="words" enterkeyhint="done">

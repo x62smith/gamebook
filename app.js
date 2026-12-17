@@ -70,7 +70,8 @@
     notes: str(d.notes), created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
   const canonTech = (id, d) => ({
-    id: String(id), name: str(d.name), desc: str(d.desc), details: str(d.details), urls: canonLinks(d),
+    id: String(id), name: str(d.name), cat: d.cat ? String(d.cat) : null, sub: d.sub ? String(d.sub) : null,
+    desc: str(d.desc), details: str(d.details), urls: canonLinks(d),
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
 
@@ -625,21 +626,23 @@
   }
   ['#fDesc', '#fCons', '#fGoal', '#fCoach'].forEach(s => $(s).addEventListener('input', e => autosize(e.target)));
 
-  function fillCat(cat, sub) {
-    const sel = $('#fCat');
+  // Category + subcategory dropdowns; p = id prefix ('f' for games, 't' for techniques).
+  function fillCat(cat, sub, p = 'f') {
+    const sel = $('#' + p + 'Cat');
     sel.replaceChildren(h('option', { value: '' }, 'No category'), ...state.cats.map(c => h('option', { value: c.id }, c.name)));
     sel.value = catById(cat) ? cat : '';
-    fillSub(sub);
+    fillSub(sub, p);
   }
-  function fillSub(sub) {
-    const c = catById($('#fCat').value);
-    const wrap = $('#subWrap'), sel = $('#fSub');
+  function fillSub(sub, p = 'f') {
+    const c = catById($('#' + p + 'Cat').value);
+    const wrap = $('#' + p + 'SubWrap'), sel = $('#' + p + 'Sub');
     if (!c || !c.subs.length) { wrap.hidden = true; sel.replaceChildren(); return; }
     wrap.hidden = false;
     sel.replaceChildren(h('option', { value: '' }, 'No subcategory'), ...c.subs.map(s => h('option', { value: s.id }, s.name)));
     sel.value = c.subs.some(s => s.id === sub) ? sub : '';
   }
   $('#fCat').addEventListener('change', () => fillSub(null));
+  $('#tCat').addEventListener('change', () => fillSub(null, 't'));
 
   function chipsFor(ids, tone, remove) {
     return ids.map(id => {
@@ -770,26 +773,34 @@
     input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
     return h('div', { class: 'cat-row' + (top ? ' top' : '') },
       input,
-      h('span', { class: 'count' }, count ? plural(count, 'game') : ''),
+      h('span', { class: 'count' }, count),
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Move up', disabled: i === 0, onclick: () => move(arr, i, -1) }, '↑'),
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Move down', disabled: i === len - 1, onclick: () => move(arr, i, 1) }, '↓'),
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Delete', onclick: del }, '×'));
   }
 
+  // Games and techniques share one category list.
+  function catCount(cid, sid, sep = '\n') {
+    const hit = x => x.cat === cid && (sid === undefined || x.sub === sid);
+    const g = state.games.filter(hit).length, t = state.techniques.filter(hit).length;
+    return [g && plural(g, 'game'), t && plural(t, 'technique')].filter(Boolean).join(sep);
+  }
   function delCat(c) {
-    const n = state.games.filter(g => g.cat === c.id).length;
-    const msg = n ? `Delete "${c.name}"? Its ${plural(n, 'game')} will move to Other.` : `Delete "${c.name}"?`;
+    const n = catCount(c.id, undefined, ' and ');
+    const msg = n ? `Delete "${c.name}"? Its ${n} will move to Other.` : `Delete "${c.name}"?`;
     if (!confirm(msg)) return;
     state.cats = state.cats.filter(x => x.id !== c.id);
     state.games.forEach(g => { if (g.cat === c.id) { g.cat = null; g.sub = null; } });
+    state.techniques.forEach(t => { if (t.cat === c.id) { t.cat = null; t.sub = null; t.updated = Date.now(); } });
     save(); renderCats();
   }
   function delSub(c, s) {
-    const n = state.games.filter(g => g.cat === c.id && g.sub === s.id).length;
-    const msg = n ? `Delete "${s.name}"? Its ${plural(n, 'game')} stay in ${c.name}.` : `Delete "${s.name}"?`;
+    const n = catCount(c.id, s.id, ' and ');
+    const msg = n ? `Delete "${s.name}"? Its ${n} stay in ${c.name}.` : `Delete "${s.name}"?`;
     if (!confirm(msg)) return;
     c.subs = c.subs.filter(x => x.id !== s.id);
     state.games.forEach(g => { if (g.cat === c.id && g.sub === s.id) g.sub = null; });
+    state.techniques.forEach(t => { if (t.cat === c.id && t.sub === s.id) { t.sub = null; t.updated = Date.now(); } });
     save(); renderCats();
   }
 
@@ -798,7 +809,6 @@
     root.replaceChildren();
     if (!state.cats.length) root.append(empty('No categories', 'Add your first one below.'));
     state.cats.forEach((c, i) => {
-      const nGames = state.games.filter(g => g.cat === c.id).length;
       const subInput = h('input', { placeholder: `Add a subcategory to ${c.name}`, autocapitalize: 'words', enterkeyhint: 'done' });
       const addSub = h('form', {
         class: 'inline-add',
@@ -813,8 +823,8 @@
       }, subInput, h('button', { type: 'submit', class: 'small-btn' }, 'Add'));
 
       root.append(h('div', { class: 'card cat' },
-        row(c.name, nGames, i, state.cats.length, true, v => { c.name = v; }, () => delCat(c), state.cats),
-        ...c.subs.map((s, j) => row(s.name, state.games.filter(g => g.cat === c.id && g.sub === s.id).length,
+        row(c.name, catCount(c.id), i, state.cats.length, true, v => { c.name = v; }, () => delCat(c), state.cats),
+        ...c.subs.map((s, j) => row(s.name, catCount(c.id, s.id),
           j, c.subs.length, false, v => { s.name = v; }, () => delSub(c, s), c.subs)),
         addSub));
     });
@@ -1173,6 +1183,7 @@
       const sheet = $('#picker'), list = $('#pickList'), search = $('#pickSearch');
       const chosen = selected.slice();
       const isOn = n => chosen.some(x => sameName(x, n));
+      let pcat = null; // category chip: null = all, NONE = no category
       $('#pickTitle').textContent = 'Techniques';
       search.value = '';
       search.placeholder = 'Search or add a technique';
@@ -1188,7 +1199,11 @@
         const name = tidy(raw);
         if (!name) return;
         let t = state.techniques.find(x => sameName(x.name, name));
-        if (!t) { t = canonTech(uid(), { name, created: Date.now(), updated: Date.now() }); state.techniques.push(t); save(); }
+        if (!t) {
+          const c = catById(pcat);
+          t = canonTech(uid(), { name, cat: c ? c.id : null, created: Date.now(), updated: Date.now() });
+          state.techniques.push(t); save();
+        }
         if (!isOn(t.name)) chosen.push(t.name);
         search.value = '';
         updateDone(); draw();
@@ -1209,23 +1224,36 @@
       }
       function draw() {
         const q = tidy(search.value), ql = q.toLowerCase();
-        const names = state.techniques.map(t => t.name);
-        chosen.forEach(n => { if (!names.some(x => sameName(x, n))) names.push(n); });
-        names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+        // Names ticked on this class but no longer in the list still show (under Other) so they can be unticked.
+        const pool = state.techniques.slice();
+        chosen.forEach(n => { if (!pool.some(t => sameName(t.name, n))) pool.push({ name: n, cat: null, sub: null, desc: '' }); });
         list.replaceChildren();
-        if (q && !names.some(n => sameName(n, q))) {
+        const usedCats = state.cats.filter(c => pool.some(t => gcat(t) === c.id));
+        if (pcat && pcat !== NONE && !usedCats.some(c => c.id === pcat)) pcat = null;
+        if (usedCats.length) {
+          const pick = v => () => { pcat = v; draw(); };
+          list.append(h('div', { class: 'chips pick-cats' },
+            chip('All', !pcat, pick(null)),
+            ...usedCats.map(c => chip(c.name, pcat === c.id, pick(c.id))),
+            pool.some(t => gcat(t) === NONE) ? chip('Other', pcat === NONE, pick(NONE)) : null));
+        }
+        if (q && !pool.some(t => sameName(t.name, q))) {
+          const c = catById(pcat);
           list.append(h('button', { type: 'button', class: 'pick-row pick-add', onclick: () => addNew(q) },
             h('span', { class: 'check' }, '+'),
             h('span', { class: 'pr-main' }, h('span', { class: 'lr-name' }, `Add “${q}”`),
-              h('span', { class: 'crumb' }, 'Saves it to your technique list'))));
+              h('span', { class: 'crumb' }, c ? `Saves it to your technique list under ${c.name}` : 'Saves it to your technique list'))));
         }
-        if (!names.length) {
+        if (!pool.length) {
           if (!q) list.append(empty('No techniques yet', 'Type one in the box above to add it. It will be saved here for next time.'));
           return;
         }
-        const shown = names.filter(n => !ql || n.toLowerCase().includes(ql));
-        if (shown.length) list.append(h('div', { class: 'group-head' }, h('span', null, q ? 'Matches' : 'Your techniques')));
-        shown.forEach(n => list.append(row(n)));
+        const shown = pool.filter(t => (!pcat || gcat(t) === pcat) && (!ql || `${t.name} ${catById(t.cat) ? crumb(t) : ''}`.toLowerCase().includes(ql)));
+        techGroups(shown).forEach(g => {
+          if (g.title) list.append(h('div', { class: 'group-head' }, h('span', null, g.title)));
+          g.items.forEach(t => list.append(row(t.name)));
+        });
+        if (!shown.length && !q) list.append(empty('Nothing here', 'Pick another category.'));
       }
 
       $('#pickDone').onclick = () => finish(chosen.slice());
@@ -1242,6 +1270,20 @@
   // Technique list, technique page and technique editor.
   // Classes store technique NAMES; the list adds what it is, key details and a link.
   const techByName = n => state.techniques.find(t => sameName(t.name, n)) || null;
+  // Group techniques the way the category list is ordered: "Guard › Closed guard", then "Guard", ..., then Other.
+  // Only shows headings once at least one technique has a category.
+  function techGroups(list) {
+    const sorted = list.slice().sort(byName);
+    if (!sorted.some(t => catById(t.cat))) return [{ title: null, items: sorted }];
+    const out = [];
+    state.cats.forEach(c => {
+      const inCat = sorted.filter(t => gcat(t) === c.id);
+      c.subs.forEach(sb => out.push({ title: `${c.name} › ${sb.name}`, items: inCat.filter(t => gsub(t) === sb.id) }));
+      out.push({ title: c.name, items: inCat.filter(t => !gsub(t)) });
+    });
+    out.push({ title: 'Other', items: sorted.filter(t => gcat(t) === NONE) });
+    return out.filter(g => g.items.length);
+  }
   const getTech = id => state.techniques.find(t => t.id === id) || null;
   const techUses = n => state.classes.filter(c => c.blocks.some(b => b.techs.some(t => sameName(t, n)))).length;
   let techId = null, techEditing = null, techFrom = null;
@@ -1260,11 +1302,13 @@
   function renderTechs() {
     const q = $('#techSearch').value.trim().toLowerCase();
     const list = state.techniques.slice().sort(byName)
-      .filter(t => !q || `${t.name} ${t.desc} ${t.details}`.toLowerCase().includes(q));
+      .filter(t => !q || `${t.name} ${crumb(t)} ${t.desc} ${t.details}`.toLowerCase().includes(q));
     $('#techSearch').hidden = state.techniques.length < 6 && !q;
     if (!state.techniques.length) return fill($('#techList'), empty('No techniques yet', 'Add one here, or add them while planning a class.'));
     if (!list.length) return fill($('#techList'), empty('No matches', 'Try a different search.'));
-    fill($('#techList'), h('div', { class: 'card list techs' }, list.map(techRow)));
+    fill($('#techList'), ...techGroups(list).flatMap(g => [
+      g.title ? h('div', { class: 'group-head' }, h('span', null, g.title), h('span', { class: 'c' }, g.items.length)) : null,
+      h('div', { class: 'card list techs' }, g.items.map(techRow))]));
   }
   $('#techSearch').addEventListener('input', renderTechs);
   $('#addTechBtn').addEventListener('click', () => startTechEdit(null));
@@ -1274,7 +1318,7 @@
     if (!t) return go('techs');
     const n = techUses(t.name);
     fill($('#techBody'),
-      h('div', { class: 'crumb big' }, 'Technique'),
+      h('div', { class: 'crumb big' }, catById(t.cat) ? 'Technique · ' + crumb(t) : 'Technique'),
       h('h2', { class: 'gname' }, t.name),
       h('div', { class: 'meta' }, n ? `Used in ${plural(n, 'class', 'classes')}` : 'Not used in a class yet'),
       ...linkButtons(t),
@@ -1287,6 +1331,7 @@
 
   function techToText(t) {
     const parts = [t.name];
+    if (catById(t.cat)) parts.push(crumb(t));
     const sec = (l, v) => { if (v) parts.push('', l.toUpperCase(), v); };
     sec('What it is', t.desc);
     sec('Key details', t.details);
@@ -1300,9 +1345,10 @@
   }
 
   function renderTechEdit() {
-    const t = techEditing ? getTech(techEditing) : { name: '', desc: '', details: '', urls: [] };
+    const t = techEditing ? getTech(techEditing) : { name: '', cat: null, sub: null, desc: '', details: '', urls: [] };
     if (!t) return go('techs');
     $('#tName').value = t.name;
+    fillCat(t.cat, t.sub, 't');
     $('#tDesc').value = t.desc;
     $('#tDetails').value = t.details;
     techUrls = arr(t.urls).map(x => ({ url: x.url, label: x.label }));
@@ -1319,7 +1365,7 @@
     const urls = readLinkRows($('#tLinks'), techUrls);
     if (urls === null) return;
     if (state.techniques.some(x => x.id !== techEditing && sameName(x.name, name))) { toast('That technique is already in the list'); return; }
-    const data = { name, desc: clean($('#tDesc').value.trim()), details: clean($('#tDetails').value.trim()), urls, updated: Date.now() };
+    const data = { name, cat: $('#tCat').value || null, sub: $('#tSub').value || null, desc: clean($('#tDesc').value.trim()), details: clean($('#tDetails').value.trim()), urls, updated: Date.now() };
     let t;
     if (techEditing) {
       t = getTech(techEditing);

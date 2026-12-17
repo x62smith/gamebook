@@ -17,7 +17,7 @@ cd tools/sync-src && npm install && npx esbuild sync.js --bundle --minify --form
 ## Data
 - Local: localStorage key `gamebook.v1`.
 - Cloud: Firebase Auth (Google popup + email/password fallback; Google popup inside iOS Home Screen PWA is risky) and Firestore, Spark plan, `(default)` db, project `bjj-game-book`.
-- Firestore: games/{id} {id,name,cat,sub,level,desc,constraints,goal,coaching,urls:[{url,label}],links,created,updated} (links = game connections, urls = web links); notes/{id} {gameId,text,date,ts}; meta/cats {cats:[{id,name,subs:[{id,name}]}]}; classes/{id} {id,date,start,title,owner(uid),ownerName,blocks:[{id,label,minutes,techs:[names],games:[ids],text}],notes,created,updated}; techniques/{id} {id,name,desc,details,urls:[{url,label}],created,updated}.
+- Firestore: games/{id} {id,name,cat,sub,level,desc,constraints,goal,coaching,urls:[{url,label}],links,created,updated} (links = game connections, urls = web links); notes/{id} {gameId,text,date,ts}; meta/cats {cats:[{id,name,subs:[{id,name}]}]}; classes/{id} {id,date,start,title,owner(uid),ownerName,blocks:[{id,label,minutes,techs:[names],games:[ids],text}],notes,created,updated}; techniques/{id} {id,name,cat,sub,desc,details,urls:[{url,label}],created,updated}.
 - Sync = local-first. save() -> pushChanges() diffs flatten(state) vs sync.base, writes via Sync.write(upserts, deletes). Remote snapshots -> onRemote -> mergeDocs (first sync or dirty) -> applyIncoming -> rerenderAfterRemote. No pushes until first snapshot (mass-delete protection). Category list is a single doc (last write wins).
 - Rules in firestore.rules: allowlist by verified email (placeholder you@gmail.com; owner pasted theirs into Firebase console).
 
@@ -31,7 +31,7 @@ Per-coach classes: owner = signing-in uid (remembered in localStorage gamebook.m
 Use fill(el, ...) not replaceChildren when kids can be null (replaceChildren renders null as the text "null").
 
 ## Service worker rule
-sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v15.
+sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v16.
 Install uses Request(cache:'reload'); revalidation uses fetch(cache:'no-cache') because GitHub Pages HTTP caching made the SW cache stale.
 
 ## Testing
@@ -46,3 +46,5 @@ Owner is comfortable with GitHub but not the command line, so explain git steps 
 Mobile-first, dark theme with gold accent (#e8b04a), subtle not dramatic color changes, simple and professional.
 
 Links: games and techniques have a list of web links with optional labels (urls; canonLinks migrates the old single `url` field; editor = renderLinkRows/readLinkRows; normUrl adds https://, only http/https allowed via safeUrl), each shown as a button titled with its label or 'Open link' (target _blank). Techniques have their own page (view 'tech') and editor ('techEdit'); tapping a technique on a class opens it, Back returns to the class.
+
+Technique categories: techniques use the SAME category tree as games (cat/sub ids; fillCat(cat, sub, 't') drives #tCat/#tSub, games use prefix 'f' with #fSubWrap). Technique list and picker group by 'Category › Sub' via techGroups (headings only once any technique has a category); picker has category chips and a new technique typed there gets the selected category. Categories tab counts show games and techniques; deleting a category/sub also clears it on techniques.
