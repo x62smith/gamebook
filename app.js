@@ -4,7 +4,7 @@
   const KEY = 'gamebook.v1';
   const BACKUP_KEY = 'gamebook.lastBackup';
   // Shown on the Sync tab. Keep the number after the dot equal to the N in sw.js CACHE 'gamebook-vN' (bump both together).
-  const VERSION = '1.17';
+  const VERSION = '1.18';
   const NONE = '__none';
   const LEVELS = [['easy', 'Easy'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']];
   const levelName = id => (LEVELS.find(l => l[0] === id) || [])[1] || '';
@@ -240,6 +240,7 @@
     if (view === 'edit' && editingId) { gameId = editingId; go('detail'); }
     else if (view === 'detail' && gameFrom === 'class' && getClass(classId)) go('class');
     else if (view === 'library') setLib('home');
+    else if (view === 'techs' && tlib.mode !== 'home') setTechLib('home');
     else if (view === 'class' || view === 'techs') go('classes');
     else if (view === 'tech') { if (techFrom === 'class' && getClass(classId)) go('class'); else go('techs'); }
     else if (view === 'techEdit') { if (techEditing && getTech(techEditing)) { techId = techEditing; go('tech'); } else go('techs'); }
@@ -975,7 +976,7 @@
       past.length ? head('Past', past.length) : null,
       ...past.map(classCard),
       head('Techniques'),
-      h('button', { type: 'button', class: 'cat-card' + (state.techniques.length ? '' : ' zero'), onclick: () => go('techs') },
+      h('button', { type: 'button', class: 'cat-card' + (state.techniques.length ? '' : ' zero'), onclick: () => setTechLib('home') },
         h('div', { class: 'cc-main' }, h('span', { class: 'cc-name' }, 'Technique list'),
           h('span', { class: 'cc-sub' }, 'Saved techniques to pick from when planning')),
         h('span', { class: 'cc-count' }, state.techniques.length),
@@ -1291,25 +1292,89 @@
 
   function openTech(id, from) { techId = id; techFrom = from || null; go('tech'); }
 
-  function techRow(t) {
+  function techRow(t, withSub) {
     const n = techUses(t.name);
-    const sub = [t.desc ? t.desc.split('\n')[0] : 'No details yet', n && plural(n, 'class', 'classes')].filter(Boolean).join(' · ');
+    const sc = withSub && gsub(t) ? catById(t.cat).subs.find(x => x.id === t.sub).name : '';
+    const sub = [sc, t.desc ? t.desc.split('\n')[0] : (sc ? '' : 'No details yet'), n && plural(n, 'class', 'classes')].filter(Boolean).join(' · ');
     return h('button', { type: 'button', class: 'tech-row', onclick: () => openTech(t.id) },
       h('div', { class: 'cc-main' }, h('span', { class: 'tr-name' }, t.name), h('span', { class: 'cc-sub' }, sub)),
       goodLinks(t).length ? h('span', { class: 'link-ico', 'aria-label': 'Has links' }, '↗') : null,
       h('span', { class: 'chev' }, '›'));
   }
 
+  // Technique list works like the Games tab: categories first ('home'), then one category ('cat'), or everything ('all').
+  let tlib = { mode: 'home', cat: null };
+  function setTechLib(mode, cat) {
+    tlib = { mode, cat: cat || null };
+    $('#techSearch').value = '';
+    go('techs');
+  }
+  function techLibTitle() {
+    if (tlib.mode === 'all') return 'All techniques';
+    if (tlib.mode === 'cat') return tlib.cat === NONE ? 'Other techniques' : (catById(tlib.cat) || {}).name || 'Techniques';
+    return 'Techniques';
+  }
+
   function renderTechs() {
+    if (tlib.mode === 'cat' && tlib.cat !== NONE && !catById(tlib.cat)) tlib = { mode: 'home', cat: null };
+    const cat = tlib.mode === 'cat' ? catById(tlib.cat) : null;
+    $('#title').textContent = techLibTitle();
+    $('#addTechBtn').textContent = cat ? `+ Add a technique to ${cat.name}` : '+ Add a technique';
+    $('#techSearch').placeholder = tlib.mode === 'cat' ? `Search in ${techLibTitle()}` : 'Search techniques';
+    const jump = $('#techJump');
+    jump.replaceChildren(); jump.hidden = true;
+
     const q = $('#techSearch').value.trim().toLowerCase();
-    const list = state.techniques.slice().sort(byName)
-      .filter(t => !q || `${t.name} ${crumb(t)} ${t.desc} ${t.details}`.toLowerCase().includes(q));
-    $('#techSearch').hidden = state.techniques.length < 6 && !q;
-    if (!state.techniques.length) return fill($('#techList'), empty('No techniques yet', 'Add one here, or add them while planning a class.'));
-    if (!list.length) return fill($('#techList'), empty('No matches', 'Try a different search.'));
-    fill($('#techList'), ...techGroups(list).flatMap(g => [
-      g.title ? h('div', { class: 'group-head' }, h('span', null, g.title), h('span', { class: 'c' }, g.items.length)) : null,
-      h('div', { class: 'card list techs' }, g.items.map(techRow))]));
+    const scope = state.techniques.filter(t => tlib.mode !== 'cat' || gcat(t) === tlib.cat);
+    const visible = scope.filter(t => !q || `${t.name} ${crumb(t)} ${t.desc} ${t.details}`.toLowerCase().includes(q));
+
+    const byCategory = items => [
+      ...state.cats.map(c => ({ key: c.id, title: c.name, items: items.filter(t => gcat(t) === c.id) })),
+      { key: NONE, title: 'Other', items: items.filter(t => gcat(t) === NONE) }];
+    const bySub = items => cat && cat.subs.length
+      ? [...cat.subs.map(sb => ({ key: sb.id, title: sb.name, items: items.filter(t => gsub(t) === sb.id) })),
+         { key: NONE, title: 'General', items: items.filter(t => !gsub(t)) }]
+      : [{ key: 'all', title: null, items }];
+    function groups(list, withJump, withSub) {
+      const heads = {}, jumps = [], out = [];
+      list.filter(gr => gr.items.length).forEach(gr => {
+        if (gr.title) {
+          heads[gr.key] = h('div', { class: 'group-head' }, h('span', null, gr.title), h('span', { class: 'c' }, gr.items.length));
+          out.push(heads[gr.key]);
+          jumps.push([gr.key, gr.title, gr.items.length]);
+        }
+        out.push(h('div', { class: 'card list techs' }, gr.items.sort(byName).map(t => techRow(t, withSub))));
+      });
+      if (withJump && jumps.length >= 3) {
+        jump.replaceChildren(...jumps.map(([key, title, n]) =>
+          chip(title, false, () => heads[key].scrollIntoView({ behavior: 'smooth', block: 'start' }), n)));
+        jump.hidden = false;
+      }
+      return fill($('#techList'), ...out);
+    }
+
+    // Searching: matches grouped (inside this category if you're in one)
+    if (q) {
+      if (!visible.length) return fill($('#techList'), empty('No matches', 'Try a different search.'));
+      return tlib.mode === 'cat' ? groups(bySub(visible), false, false) : groups(byCategory(visible), false, true);
+    }
+
+    if (tlib.mode === 'home') {
+      const counts = {};
+      state.techniques.forEach(t => { const k = gcat(t); counts[k] = (counts[k] || 0) + 1; });
+      return fill($('#techList'),
+        state.techniques.length
+          ? catRow('All techniques', state.techniques.length, 'Everything in one list', () => setTechLib('all'), ' all')
+          : empty('No techniques yet', 'Add one here, or add them while planning a class.'),
+        ...state.cats.map(c => catRow(c.name, counts[c.id] || 0, c.subs.map(sb => sb.name).join(' · '), () => setTechLib('cat', c.id))),
+        counts[NONE] ? catRow('Other', counts[NONE], 'No category', () => setTechLib('cat', NONE)) : null);
+    }
+
+    if (tlib.mode === 'all') return groups(byCategory(visible), true, true);
+
+    // One category
+    if (!scope.length) return fill($('#techList'), empty('No techniques here yet', 'Tap the button above to add one to this category.'));
+    groups(bySub(visible), true, false);
   }
   $('#techSearch').addEventListener('input', renderTechs);
   $('#addTechBtn').addEventListener('click', () => startTechEdit(null));
@@ -1346,7 +1411,7 @@
   }
 
   function renderTechEdit() {
-    const t = techEditing ? getTech(techEditing) : { name: '', cat: null, sub: null, desc: '', details: '', urls: [] };
+    const t = techEditing ? getTech(techEditing) : { name: '', cat: tlib.mode === 'cat' && tlib.cat !== NONE ? tlib.cat : null, sub: null, desc: '', details: '', urls: [] };
     if (!t) return go('techs');
     $('#tName').value = t.name;
     fillCat(t.cat, t.sub, 't');

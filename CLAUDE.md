@@ -31,7 +31,7 @@ Per-coach classes: owner = signing-in uid (remembered in localStorage gamebook.m
 Use fill(el, ...) not replaceChildren when kids can be null (replaceChildren renders null as the text "null").
 
 ## Service worker rule
-sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v17. ALSO bump VERSION in app.js to '1.N' (same N): the Sync tab shows it and checkLatest() fetches sw.js no-store to say 'Up to date' or 'Version 1.N is available'.
+sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v18. ALSO bump VERSION in app.js to '1.N' (same N): the Sync tab shows it and checkLatest() fetches sw.js no-store to say 'Up to date' or 'Version 1.N is available'.
 Install uses Request(cache:'reload'); revalidation uses fetch(cache:'no-cache') because GitHub Pages HTTP caching made the SW cache stale.
 
 ## Testing
@@ -47,4 +47,4 @@ Mobile-first, dark theme with gold accent (#e8b04a), subtle not dramatic color c
 
 Links: games and techniques have a list of web links with optional labels (urls; canonLinks migrates the old single `url` field; editor = renderLinkRows/readLinkRows; normUrl adds https://, only http/https allowed via safeUrl), each shown as a button titled with its label or 'Open link' (target _blank). Techniques have their own page (view 'tech') and editor ('techEdit'); tapping a technique on a class opens it, Back returns to the class.
 
-Technique categories: techniques use the SAME category tree as games (cat/sub ids; fillCat(cat, sub, 't') drives #tCat/#tSub, games use prefix 'f' with #fSubWrap). Technique list and picker group by 'Category › Sub' via techGroups (headings only once any technique has a category); picker has category chips and a new technique typed there gets the selected category. Categories tab counts show games and techniques; deleting a category/sub also clears it on techniques.
+Technique categories: techniques use the SAME category tree as games (cat/sub ids; fillCat(cat, sub, 't') drives #tCat/#tSub, games use prefix 'f' with #fSubWrap). Technique list is a category browser like the Games tab (tlib = {mode: home|cat|all}, setTechLib; Back steps out of a category first; '+ Add a technique to X' prefills the category; jump chips #techJump). The class picker groups by 'Category › Sub' via techGroups (headings only once any technique has a category); picker has category chips and a new technique typed there gets the selected category. Categories tab counts show games and techniques; deleting a category/sub also clears it on techniques.
