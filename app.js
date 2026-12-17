@@ -70,9 +70,17 @@
     notes: str(d.notes), created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
   const canonTech = (id, d) => ({
-    id: String(id), name: str(d.name), desc: str(d.desc), details: str(d.details), url: str(d.url),
+    id: String(id), name: str(d.name), desc: str(d.desc), details: str(d.details), urls: canonLinks(d),
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
+
+  // A game or technique can have several links: urls = [{url, label}]. Older data had one `url` string.
+  function canonLinks(d) {
+    const list = arr(d.urls).filter(x => x && typeof x === 'object').map(x => ({ url: str(x.url), label: str(x.label) })).filter(x => x.url);
+    return list.length || !d.url ? list : [{ url: str(d.url), label: '' }];
+  }
+  const goodLinks = o => arr(o.urls).map(x => ({ url: safeUrl(x.url), label: x.label })).filter(x => x.url);
+  const linkLines = o => goodLinks(o).map(x => (x.label ? `${x.label}: ${x.url}` : x.url)).join('\n');
 
   // Links: only web addresses (http/https). "youtube.com/x" becomes "https://youtube.com/x".
   function safeUrl(v) {
@@ -85,12 +93,46 @@
     const u = safeUrl(v);
     return u && /\./.test(new URL(u).hostname) ? u : null;
   }
-  function linkButton(url) {
+  function linkButton(url, label) {
     let host = '';
     try { host = new URL(url).hostname.replace(/^www\./, ''); } catch (e) { /* ignore */ }
     return h('a', { class: 'link-btn', href: url, target: '_blank', rel: 'noopener noreferrer' },
-      h('span', { class: 'lb-main' }, h('span', { class: 'lb-title' }, 'Open link'), h('span', { class: 'lb-host' }, host)),
+      h('span', { class: 'lb-main' }, h('span', { class: 'lb-title' }, label || 'Open link'), h('span', { class: 'lb-host' }, host)),
       h('span', { class: 'lb-ico' }, '↗'));
+  }
+  const linkButtons = o => goodLinks(o).map(x => linkButton(x.url, x.label));
+
+  // Editor for a list of links: a web address and an optional label per row.
+  function renderLinkRows(box, rows) {
+    const redraw = focusLast => {
+      renderLinkRows(box, rows);
+      if (focusLast) { const ins = box.querySelectorAll('.url-in'); if (ins.length) ins[ins.length - 1].focus(); }
+    };
+    fill(box,
+      rows.map((r, i) => {
+        const u = h('input', { type: 'url', class: 'url-in', value: r.url, placeholder: 'Web address, e.g. youtube.com/…', 'aria-label': 'Link', autocapitalize: 'none', autocorrect: 'off', inputmode: 'url', enterkeyhint: 'next' });
+        u.addEventListener('input', () => { r.url = u.value; });
+        u.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); l.focus(); } });
+        const l = h('input', { type: 'text', class: 'url-label', value: r.label, placeholder: 'Label (optional), e.g. No-gi version', 'aria-label': 'Link label', autocapitalize: 'sentences', enterkeyhint: 'done' });
+        l.addEventListener('input', () => { r.label = l.value; });
+        l.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); l.blur(); } });
+        return h('div', { class: 'url-row' }, h('div', { class: 'url-fields' }, u, l),
+          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove link', onclick: () => { rows.splice(i, 1); redraw(); } }, '×'));
+      }),
+      h('button', { type: 'button', class: 'add-mini', onclick: () => { rows.push({ url: '', label: '' }); redraw(true); } },
+        rows.length ? '+ Add another link' : '+ Add a link'));
+  }
+  // Rows -> clean list, or null (and a message) if an address is wrong.
+  function readLinkRows(box, rows) {
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const raw = rows[i].url.trim(), label = tidy(rows[i].label);
+      if (!raw) { if (label) { toast('Add the web address for "' + label + '"'); return null; } continue; }
+      const url = normUrl(raw);
+      if (url === null) { toast("That link doesn't look right"); const ins = box.querySelectorAll('.url-in'); if (ins[i]) ins[i].focus(); return null; }
+      out.push({ url, label });
+    }
+    return out;
   }
   const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
   const empty = (title, text, btn) => h('div', { class: 'empty' }, h('b', null, title), text, btn || null);
@@ -109,7 +151,11 @@
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
       if (s && Array.isArray(s.cats) && Array.isArray(s.games)) {
-        s.games.forEach(g => { if (!Array.isArray(g.notes)) g.notes = []; if (!Array.isArray(g.links)) g.links = []; });
+        s.games.forEach(g => {
+          if (!Array.isArray(g.notes)) g.notes = [];
+          if (!Array.isArray(g.links)) g.links = [];
+          g.urls = canonLinks(g); delete g.url;
+        });
         s.classes = arr(s.classes).filter(c => c && c.id).map(c => canonClass(c.id, c));
         s.techniques = arr(s.techniques).filter(t => t && t.id && t.name).map(t => canonTech(t.id, t));
         return s;
@@ -143,6 +189,7 @@
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
   // ---------- navigation ----------
+  let editUrls = [], techUrls = [];
   let view = 'library', gameId = null, editingId = null, draft = {}, editLinks = [], editFrom = [], editLevel = '';
   // Where you are on the Games tab: the category list ('home'), one category ('cat'), or everything ('all').
   let lib = { mode: 'home', cat: null };
@@ -413,7 +460,7 @@
       h('h2', { class: 'gname' }, g.name),
       g.level ? h('div', { class: 'lvl-line' }, levelPill(g)) : null,
       h('div', { class: 'meta' }, `Updated ${fmtDay(new Date(g.updated || g.created || Date.now()).toLocaleDateString('en-CA'))}`),
-      safeUrl(g.url) ? linkButton(safeUrl(g.url)) : null,
+      ...linkButtons(g),
       hasAny
         ? h('div', { class: 'card blocks' },
             block('Setup / description', g.desc), block('Constraints & rules', g.constraints),
@@ -537,7 +584,7 @@
     const copy = {
       id: uid(), created: Date.now(), updated: Date.now(), notes: [],
       name: g.name + ' (copy)', cat: g.cat, sub: g.sub,
-      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice(), level: g.level || '', url: g.url || ''
+      desc: g.desc, constraints: g.constraints, goal: g.goal, coaching: g.coaching, links: g.links.slice(), level: g.level || '', urls: arr(g.urls).map(x => ({ url: x.url, label: x.label }))
     };
     state.games.push(copy); save();
     toast('Duplicated');
@@ -553,7 +600,7 @@
     sec('Goal & scoring', g.goal);
     sec('Coaching points & variations', g.coaching);
     sec('Leads to', g.links.map(getGame).filter(Boolean).map(t => t.name).join(', '));
-    sec('Link', safeUrl(g.url));
+    sec('Links', linkLines(g));
     if (withNotes && g.notes.length) {
       parts.push('', 'NOTES');
       g.notes.slice().sort((a, b) => a.ts - b.ts).forEach(n => parts.push(`- ${fmtDay(n.date)}: ${n.text}`));
@@ -637,7 +684,8 @@
     $('#fCons').value = g.constraints || '';
     $('#fGoal').value = g.goal || '';
     $('#fCoach').value = g.coaching || '';
-    $('#fUrl').value = g.url || '';
+    editUrls = arr(g.urls).map(x => ({ url: x.url, label: x.label }));
+    renderLinkRows($('#fLinks'), editUrls);
     fillCat(g.cat, g.sub);
     editLinks = (g.links || []).slice();
     editLevel = LEVELS.some(l => l[0] === g.level) ? g.level : '';
@@ -662,11 +710,11 @@
       constraints: clean($('#fCons').value.trim()),
       goal: clean($('#fGoal').value.trim()),
       coaching: clean($('#fCoach').value.trim()),
-      url: normUrl($('#fUrl').value),
+      urls: readLinkRows($('#fLinks'), editUrls),
       links: editLinks.filter(id => getGame(id) && id !== editingId)
     };
     if (!data.name) { toast('Give the game a name'); $('#fName').focus(); return; }
-    if (data.url === null) { toast("That link doesn't look right"); $('#fUrl').focus(); return; }
+    if (data.urls === null) return;
     if (editingId && !getGame(editingId)) {
       toast('This game was removed on another device');
       editingId = null; go('library'); return;
@@ -936,7 +984,7 @@
           const t = techByName(n);
           if (!t) return h('li', null, n);
           return h('li', null, h('button', { type: 'button', class: 'tech-open', onclick: () => openTech(t.id, 'class') },
-            h('span', null, t.name), safeUrl(t.url) ? h('span', { class: 'link-ico' }, '↗') : null, h('span', { class: 'chev' }, '›')));
+            h('span', null, t.name), goodLinks(t).length ? h('span', { class: 'link-ico' }, '↗') : null, h('span', { class: 'chev' }, '›')));
         }))) : null,
       games.length ? h('div', { class: 'cb-sec cb-games' }, h('div', { class: 'label' }, 'Games'),
         games.map(g => h('button', { type: 'button', class: 'cb-game', onclick: () => openGame(g.id, 'class') },
@@ -990,8 +1038,9 @@
     const times = blockTimes(c);
     c.blocks.forEach((b, i) => {
       lines.push('', `${(b.label || 'Block').toUpperCase()} · ${b.minutes} min${times[i] ? ` (${times[i]})` : ''}`);
-      b.techs.forEach(n => { const t = techByName(n), u = t && safeUrl(t.url); lines.push(`- ${n}${u ? ` (${u})` : ''}`); });
-      b.games.map(getGame).filter(Boolean).forEach(g => { const u = safeUrl(g.url); lines.push(`- Game: ${g.name}${u ? ` (${u})` : ''}`); });
+      const withLinks = (line, o) => { lines.push(line); goodLinks(o).forEach(x => lines.push(`    ${x.label ? x.label + ': ' : ''}${x.url}`)); };
+      b.techs.forEach(n => withLinks(`- ${n}`, techByName(n) || {}));
+      b.games.map(getGame).filter(Boolean).forEach(g => withLinks(`- Game: ${g.name}`, g));
       if (b.text) lines.push(b.text);
     });
     return lines.join('\n');
@@ -1139,7 +1188,7 @@
         const name = tidy(raw);
         if (!name) return;
         let t = state.techniques.find(x => sameName(x.name, name));
-        if (!t) { t = { id: uid(), name, created: Date.now() }; state.techniques.push(t); save(); }
+        if (!t) { t = canonTech(uid(), { name, created: Date.now(), updated: Date.now() }); state.techniques.push(t); save(); }
         if (!isOn(t.name)) chosen.push(t.name);
         search.value = '';
         updateDone(); draw();
@@ -1204,7 +1253,7 @@
     const sub = [t.desc ? t.desc.split('\n')[0] : 'No details yet', n && plural(n, 'class', 'classes')].filter(Boolean).join(' · ');
     return h('button', { type: 'button', class: 'tech-row', onclick: () => openTech(t.id) },
       h('div', { class: 'cc-main' }, h('span', { class: 'tr-name' }, t.name), h('span', { class: 'cc-sub' }, sub)),
-      safeUrl(t.url) ? h('span', { class: 'link-ico', 'aria-label': 'Has a link' }, '↗') : null,
+      goodLinks(t).length ? h('span', { class: 'link-ico', 'aria-label': 'Has links' }, '↗') : null,
       h('span', { class: 'chev' }, '›'));
   }
 
@@ -1224,12 +1273,11 @@
     const t = getTech(techId);
     if (!t) return go('techs');
     const n = techUses(t.name);
-    const url = safeUrl(t.url);
     fill($('#techBody'),
       h('div', { class: 'crumb big' }, 'Technique'),
       h('h2', { class: 'gname' }, t.name),
       h('div', { class: 'meta' }, n ? `Used in ${plural(n, 'class', 'classes')}` : 'Not used in a class yet'),
-      url ? linkButton(url) : null,
+      ...linkButtons(t),
       t.desc || t.details
         ? h('div', { class: 'card blocks' }, block('What it is', t.desc), block('Key details', t.details))
         : h('div', { class: 'card muted-card' }, 'No details yet. Tap Edit to explain the technique and add a link.'),
@@ -1242,7 +1290,7 @@
     const sec = (l, v) => { if (v) parts.push('', l.toUpperCase(), v); };
     sec('What it is', t.desc);
     sec('Key details', t.details);
-    sec('Link', safeUrl(t.url));
+    sec('Links', linkLines(t));
     return parts.join('\n');
   }
 
@@ -1252,12 +1300,13 @@
   }
 
   function renderTechEdit() {
-    const t = techEditing ? getTech(techEditing) : { name: '', desc: '', details: '', url: '' };
+    const t = techEditing ? getTech(techEditing) : { name: '', desc: '', details: '', urls: [] };
     if (!t) return go('techs');
     $('#tName').value = t.name;
     $('#tDesc').value = t.desc;
     $('#tDetails').value = t.details;
-    $('#tUrl').value = t.url;
+    techUrls = arr(t.urls).map(x => ({ url: x.url, label: x.label }));
+    renderLinkRows($('#tLinks'), techUrls);
     $('#tSave').textContent = techEditing ? 'Save changes' : 'Save technique';
     $('#tDelete').hidden = !techEditing;
     ['#tDesc', '#tDetails'].forEach(s => autosize($(s)));
@@ -1267,10 +1316,10 @@
   function saveTech() {
     const name = tidy($('#tName').value);
     if (!name) { toast('Give the technique a name'); $('#tName').focus(); return; }
-    const url = normUrl($('#tUrl').value);
-    if (url === null) { toast("That link doesn't look right"); $('#tUrl').focus(); return; }
+    const urls = readLinkRows($('#tLinks'), techUrls);
+    if (urls === null) return;
     if (state.techniques.some(x => x.id !== techEditing && sameName(x.name, name))) { toast('That technique is already in the list'); return; }
-    const data = { name, desc: clean($('#tDesc').value.trim()), details: clean($('#tDetails').value.trim()), url, updated: Date.now() };
+    const data = { name, desc: clean($('#tDesc').value.trim()), details: clean($('#tDetails').value.trim()), urls, updated: Date.now() };
     let t;
     if (techEditing) {
       t = getTech(techEditing);
@@ -1359,7 +1408,7 @@
       cat: b.cat || null, sub: b.sub || null,
       level: LEVELS.some(l => l[0] === b.level) ? b.level : '',
       desc: clean(b.desc), constraints: clean(b.constraints), goal: clean(b.goal), coaching: clean(b.coaching),
-      url: safeUrl(b.url),
+      urls: canonLinks(b).map(x => ({ url: safeUrl(x.url), label: x.label })).filter(x => x.url),
       links: (Array.isArray(b.links) ? b.links : []).filter(Boolean).map(String),
       created: Number(b.created) || Date.now(), updated: Number(b.updated) || Number(b.created) || 0,
       notes: (Array.isArray(b.notes) ? b.notes : []).filter(n => n && n.text).map(n => ({
@@ -1435,7 +1484,7 @@
   const canonGame = (id, d) => ({
     id: String(id), name: str(d.name), cat: d.cat || null, sub: d.sub || null,
     level: LEVELS.some(l => l[0] === d.level) ? d.level : '',
-    desc: str(d.desc), constraints: str(d.constraints), goal: str(d.goal), coaching: str(d.coaching), url: str(d.url),
+    desc: str(d.desc), constraints: str(d.constraints), goal: str(d.goal), coaching: str(d.coaching), urls: canonLinks(d),
     links: Array.isArray(d.links) ? d.links.map(String) : [],
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });

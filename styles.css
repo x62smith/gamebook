@@ -465,3 +465,13 @@ input::-webkit-date-and-time-value { text-align: left; }
 .tech-open:active { opacity: .7; }
 .clamp1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-main { flex: 1; }
+
+/* Link list editor */
+.url-list { display: grid; gap: 10px; justify-items: start; }
+.url-row { display: flex; align-items: flex-start; gap: 4px; width: 100%; }
+.url-fields { flex: 1; min-width: 0; display: grid; }
+.url-fields .url-in { border-radius: 12px 12px 0 0; }
+.url-fields .url-label { border-radius: 0 0 12px 12px; border-top: 0; font-size: 15px; padding: 10px 14px; }
+.url-fields .url-label:focus { border-top: 1px solid var(--accent); margin-top: -1px; }
+.url-row .icon-btn { padding: 14px 8px; }
+.link-btn + .link-btn { margin-top: -6px; }

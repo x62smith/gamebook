@@ -73,10 +73,10 @@
         <span>Coaching points &amp; variations</span>
         <textarea id="fCoach" rows="3" placeholder="What to look for, questions to ask, ways to make it easier or harder."></textarea>
       </label>
-      <label class="field">
-        <span>Link <em>optional</em></span>
-        <input type="url" id="fUrl" placeholder="A video or page that explains the game" autocapitalize="none" autocorrect="off" inputmode="url" enterkeyhint="done">
-      </label>
+      <div class="field">
+        <span>Links <em>optional: videos or pages that explain the game</em></span>
+        <div class="url-list" id="fLinks"></div>
+      </div>
 
       <div class="field">
         <span>Leads to <em>optional</em></span>
@@ -138,10 +138,10 @@
         <span>Key details</span>
         <textarea id="tDetails" rows="3" placeholder="The details that make it work: grips, angles, common mistakes."></textarea>
       </label>
-      <label class="field">
-        <span>Link <em>optional</em></span>
-        <input type="url" id="tUrl" placeholder="e.g. a YouTube video" autocapitalize="none" autocorrect="off" inputmode="url" enterkeyhint="done">
-      </label>
+      <div class="field">
+        <span>Links <em>optional: videos or pages that explain it</em></span>
+        <div class="url-list" id="tLinks"></div>
+      </div>
       <button type="submit" class="primary" id="tSave">Save technique</button>
       <button type="button" class="danger-link" id="tDelete" hidden>Delete this technique</button>
     </form>
