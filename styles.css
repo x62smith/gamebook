@@ -477,3 +477,5 @@ input::-webkit-date-and-time-value { text-align: left; }
 .link-btn + .link-btn { margin-top: -6px; }
 .chips.pick-cats { margin: 2px 0 10px; }
 .cat-row .count { white-space: pre-line; text-align: right; line-height: 1.25; font-size: 12px; }
+.hint.version-check { margin-top: 2px; }
+.hint.version-check.stale { color: var(--accent); }

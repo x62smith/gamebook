@@ -31,7 +31,7 @@ Per-coach classes: owner = signing-in uid (remembered in localStorage gamebook.m
 Use fill(el, ...) not replaceChildren when kids can be null (replaceChildren renders null as the text "null").
 
 ## Service worker rule
-sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v16.
+sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v17. ALSO bump VERSION in app.js to '1.N' (same N): the Sync tab shows it and checkLatest() fetches sw.js no-store to say 'Up to date' or 'Version 1.N is available'.
 Install uses Request(cache:'reload'); revalidation uses fetch(cache:'no-cache') because GitHub Pages HTTP caching made the SW cache stale.
 
 ## Testing

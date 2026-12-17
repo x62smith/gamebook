@@ -3,7 +3,8 @@
 
   const KEY = 'gamebook.v1';
   const BACKUP_KEY = 'gamebook.lastBackup';
-  const VERSION = '1.0';
+  // Shown on the Sync tab. Keep the number after the dot equal to the N in sw.js CACHE 'gamebook-vN' (bump both together).
+  const VERSION = '1.17';
   const NONE = '__none';
   const LEVELS = [['easy', 'Easy'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']];
   const levelName = id => (LEVELS.find(l => l[0] === id) || [])[1] || '';
@@ -1403,6 +1404,22 @@
   });
 
   // ---------- backup ----------
+  // Asks the live site which version is current, to tell you whether this phone is up to date.
+  async function checkLatest() {
+    const el = $('#versionCheck');
+    el.textContent = '';
+    if (!navigator.onLine) return;
+    try {
+      const txt = await (await fetch('sw.js', { cache: 'no-store' })).text();
+      const m = txt.match(/gamebook-v(\d+)/);
+      if (!m) return;
+      const latest = Number(m[1]), mine = Number(VERSION.split('.')[1]);
+      el.classList.toggle('stale', latest > mine);
+      el.textContent = latest > mine
+        ? `Version 1.${latest} is available. Close and reopen the app to update.`
+        : 'Up to date.';
+    } catch (e) { /* offline or blocked: just show the version */ }
+  }
   function renderBackup() {
     const last = localStorage.getItem(BACKUP_KEY);
     const nNotes = state.games.reduce((n, g) => n + g.notes.length, 0);
@@ -1413,6 +1430,7 @@
         ? `${what}. Last backup: ${new Date(Number(last)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
         : `${what}. No backup yet.`;
     $('#about').textContent = `Game Book ${VERSION}. ${sync.user && sync.ready ? 'Synced to your account.' : 'Stored on this device.'}`;
+    checkLatest();
     renderSyncCard(true);
   }
 
