@@ -38,5 +38,15 @@ service cloud.firestore {
                     && request.resource.data.owner == request.auth.uid;
       allow delete: if isEditor() && resource.data.get('owner', '') in ['', request.auth.uid];
     }
+
+    // "Working on" items: personal. You see your own, plus ones another coach chose to share.
+    // Only the person who wrote one can change or delete it.
+    match /focus/{id} {
+      allow read: if canRead() && (resource.data.shared == true || resource.data.owner == request.auth.uid);
+      allow create: if isEditor() && request.resource.data.owner == request.auth.uid;
+      allow update: if isEditor() && resource.data.owner == request.auth.uid
+                    && request.resource.data.owner == request.auth.uid;
+      allow delete: if isEditor() && resource.data.owner == request.auth.uid;
+    }
   }
 }

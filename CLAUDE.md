@@ -31,7 +31,7 @@ Per-coach classes: owner = signing-in uid (remembered in localStorage gamebook.m
 Use fill(el, ...) not replaceChildren when kids can be null (replaceChildren renders null as the text "null").
 
 ## Service worker rule
-sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v18. ALSO bump VERSION in app.js to '1.N' (same N): the Sync tab shows it and checkLatest() fetches sw.js no-store to say 'Up to date' or 'Version 1.N is available'.
+sw.js cache name `gamebook-vN`. BUMP N on EVERY release or phones keep stale files. Currently v19. ALSO bump VERSION in app.js to '1.N' (same N): the Sync tab shows it and checkLatest() fetches sw.js no-store to say 'Up to date' or 'Version 1.N is available'.
 Install uses Request(cache:'reload'); revalidation uses fetch(cache:'no-cache') because GitHub Pages HTTP caching made the SW cache stale.
 
 ## Testing
@@ -44,6 +44,8 @@ Owner is comfortable with GitHub but not the command line, so explain git steps 
 
 ## Owner preferences
 Mobile-first, dark theme with gold accent (#e8b04a), subtle not dramatic color changes, simple and professional.
+
+Working on (focus/{id} {id,kind:technique|concept|other,topic,text,owner,ownerName,shared,status:active|done,doneAt,log:[{id,ts,date,text}],created,updated}): personal training items, section at top of Classes tab (focusSection), views focus/focusItem/focusEdit. Private unless shared. sync.js reads focus via TWO queries (owner==uid, shared==true) because rules only allow those; a whole-collection listener would be denied. Writes to focus go in a separate batch. If the focus listener is denied (rules not pasted), sync.js calls onFocusError: app sets sync.focusDenied, keeps focus local (writable() strips focus writes, sets DIRTY so the next launch merges). mergeDocs never resurrects/overwrites another coach's classes/focus.
 
 Links: games and techniques have a list of web links with optional labels (urls; canonLinks migrates the old single `url` field; editor = renderLinkRows/readLinkRows; normUrl adds https://, only http/https allowed via safeUrl), each shown as a button titled with its label or 'Open link' (target _blank). Techniques have their own page (view 'tech') and editor ('techEdit'); tapping a technique on a class opens it, Back returns to the class.
 

@@ -4,7 +4,7 @@
   const KEY = 'gamebook.v1';
   const BACKUP_KEY = 'gamebook.lastBackup';
   // Shown on the Sync tab. Keep the number after the dot equal to the N in sw.js CACHE 'gamebook-vN' (bump both together).
-  const VERSION = '1.18';
+  const VERSION = '1.19';
   const NONE = '__none';
   const LEVELS = [['easy', 'Easy'], ['intermediate', 'Intermediate'], ['advanced', 'Advanced']];
   const levelName = id => (LEVELS.find(l => l[0] === id) || [])[1] || '';
@@ -73,6 +73,17 @@
   const canonTech = (id, d) => ({
     id: String(id), name: str(d.name), cat: d.cat ? String(d.cat) : null, sub: d.sub ? String(d.sub) : null,
     desc: str(d.desc), details: str(d.details), urls: canonLinks(d),
+    created: Number(d.created) || 0, updated: Number(d.updated) || 0
+  });
+
+  // "Working on": a personal training focus. kind = technique (topic is a technique name), concept or other.
+  const FOCUS_KINDS = [['technique', 'Technique'], ['concept', 'Concept'], ['other', 'Other']];
+  const canonFocus = (id, d) => ({
+    id: String(id), kind: FOCUS_KINDS.some(k => k[0] === d.kind) ? d.kind : 'other', topic: str(d.topic), text: str(d.text),
+    owner: str(d.owner), ownerName: str(d.ownerName), shared: d.shared === true,
+    status: d.status === 'done' ? 'done' : 'active', doneAt: Number(d.doneAt) || 0,
+    log: arr(d.log).filter(n => n && typeof n === 'object' && n.text)
+      .map(n => ({ id: str(n.id), ts: Number(n.ts) || 0, date: str(n.date), text: str(n.text) })),
     created: Number(d.created) || 0, updated: Number(d.updated) || 0
   });
 
@@ -160,10 +171,11 @@
         });
         s.classes = arr(s.classes).filter(c => c && c.id).map(c => canonClass(c.id, c));
         s.techniques = arr(s.techniques).filter(t => t && t.id && t.name).map(t => canonTech(t.id, t));
+        s.focus = arr(s.focus).filter(f => f && f.id).map(f => canonFocus(f.id, f));
         return s;
       }
     } catch (e) { /* fall through */ }
-    return { cats: seedCats(), games: [], classes: [], techniques: [] };
+    return { cats: seedCats(), games: [], classes: [], techniques: [], focus: [] };
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -206,10 +218,11 @@
   const TAB_OF = () => ({
     library: 'library', detail: gameFrom === 'class' ? 'classes' : 'library',
     edit: editingId ? (gameFrom === 'class' ? 'classes' : 'library') : 'new', cats: 'cats', backup: 'backup',
-    classes: 'classes', class: 'classes', classEdit: 'classes', techs: 'classes', tech: 'classes', techEdit: 'classes'
+    classes: 'classes', class: 'classes', classEdit: 'classes', techs: 'classes', tech: 'classes', techEdit: 'classes',
+    focus: 'classes', focusItem: 'classes', focusEdit: 'classes'
   })[view];
-  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup', classes: 'Classes', class: 'Class', techs: 'Techniques', tech: 'Technique' };
-  const BACK_VIEWS = ['detail', 'class', 'classEdit', 'techs', 'tech', 'techEdit'];
+  const TITLES = { library: 'Games', detail: 'Game', cats: 'Categories', backup: 'Sync & backup', classes: 'Classes', class: 'Class', techs: 'Techniques', tech: 'Technique', focus: 'Working on', focusItem: 'Working on' };
+  const BACK_VIEWS = ['detail', 'class', 'classEdit', 'techs', 'tech', 'techEdit', 'focus', 'focusItem', 'focusEdit'];
 
   function go(v, opts) {
     if (view === 'classEdit' && v !== 'classEdit' && classDirty() && !confirm('Leave without saving this class?')) return false;
@@ -220,17 +233,18 @@
     document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === TAB_OF()));
     $('#title').textContent = v === 'edit' ? (editingId ? 'Edit game' : 'New game')
       : v === 'classEdit' ? (classEditing ? 'Edit class' : 'Plan a class')
-      : v === 'techEdit' ? (techEditing ? 'Edit technique' : 'New technique') : TITLES[v];
+      : v === 'techEdit' ? (techEditing ? 'Edit technique' : 'New technique')
+      : v === 'focusEdit' ? (fdraft && fdraft.id ? 'Edit' : 'Something to work on') : TITLES[v];
     const hasBack = BACK_VIEWS.includes(v) || (v === 'edit' && editingId);
     $('#backBtn').hidden = !hasBack;
     $('.topbar').classList.toggle('has-back', !!hasBack);
-    const top = { detail: 'Edit', class: 'Edit', classEdit: 'Save', tech: 'Edit', techEdit: 'Save' }[v];
+    const top = { detail: 'Edit', class: 'Edit', classEdit: 'Save', tech: 'Edit', techEdit: 'Save', focusItem: 'Edit', focusEdit: 'Save' }[v];
     $('#topAction').hidden = !top;
     if (top) $('#topAction').textContent = top;
     ({
       library: renderLibrary, detail: renderDetail, edit: renderEdit, cats: renderCats, backup: renderBackup,
       classes: renderClasses, class: renderClass, classEdit: renderClassEdit, techs: renderTechs,
-      tech: renderTech, techEdit: renderTechEdit
+      tech: renderTech, techEdit: renderTechEdit, focus: renderFocusList, focusItem: renderFocus, focusEdit: renderFocusEdit
     })[v]();
     window.scrollTo(0, v === 'library' ? libScroll : 0);
     return true;
@@ -242,7 +256,17 @@
     else if (view === 'library') setLib('home');
     else if (view === 'techs' && tlib.mode !== 'home') setTechLib('home');
     else if (view === 'class' || view === 'techs') go('classes');
-    else if (view === 'tech') { if (techFrom === 'class' && getClass(classId)) go('class'); else go('techs'); }
+    else if (view === 'tech') {
+      if (techFrom === 'class' && getClass(classId)) go('class');
+      else if (techFrom === 'focus' && getFocus(focusId)) go('focusItem');
+      else go('techs');
+    }
+    else if (view === 'focus') go('classes');
+    else if (view === 'focusItem') focusBack();
+    else if (view === 'focusEdit') {
+      if (fdraft && fdraft.id && getFocus(fdraft.id)) { focusId = fdraft.id; fdraft = null; go('focusItem'); }
+      else { fdraft = null; focusBack(); }
+    }
     else if (view === 'techEdit') { if (techEditing && getTech(techEditing)) { techId = techEditing; go('tech'); } else go('techs'); }
     else if (view === 'classEdit') {
       if (classEditing && getClass(classEditing)) { classId = classEditing; go('class'); }
@@ -256,6 +280,8 @@
     else if (view === 'classEdit') saveClass();
     else if (view === 'tech') startTechEdit(techId);
     else if (view === 'techEdit') saveTech();
+    else if (view === 'focusItem') editFocus(focusId);
+    else if (view === 'focusEdit') saveFocus();
   });
   document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => {
     const t = b.dataset.tab;
@@ -859,7 +885,7 @@
   function claimClasses() {
     if (!me) return 0;
     let n = 0;
-    state.classes.forEach(c => { if (!c.owner) { c.owner = me.uid; c.ownerName = me.name; c.updated = Date.now(); n++; } });
+    [...state.classes, ...state.focus].forEach(c => { if (!c.owner) { c.owner = me.uid; c.ownerName = me.name; c.updated = Date.now(); n++; } });
     return n;
   }
   const DEFAULT_BLOCKS = [['Warm-up', 10], ['Technique', 20], ['Games', 20], ['Live rounds', 10]];
@@ -967,6 +993,8 @@
     const setScope = v => { classScope = v; try { localStorage.setItem(SCOPE_KEY, v); } catch (e) { /* ignore */ } renderClasses(); };
     const head = (label, n) => h('div', { class: 'group-head' }, h('span', null, label), n ? h('span', { class: 'c' }, n) : null);
     fill($('#classList'),
+      ...focusSection(),
+      h('div', { class: 'group-head' }, h('span', null, 'Classes')),
       h('button', { type: 'button', class: 'primary plan-btn', onclick: () => startClass() }, '+ Plan a class'),
       others ? h('div', { class: 'chips scope' },
         chip('My classes', classScope !== 'all', () => setScope('mine')),
@@ -1391,6 +1419,11 @@
       t.desc || t.details
         ? h('div', { class: 'card blocks' }, block('What it is', t.desc), block('Key details', t.details))
         : h('div', { class: 'card muted-card' }, 'No details yet. Tap Edit to explain the technique and add a link.'),
+      h('div', { class: 'section-title' }, 'I’m working on'),
+      ...state.focus.filter(f => isMine(f) && f.status === 'active' && f.kind === 'technique' && sameName(f.topic, t.name))
+        .sort(recent).map(f => focusCard(f, 'tech')),
+      h('button', { type: 'button', class: 'secondary add-focus', onclick: () => startFocus({ kind: 'technique', topic: t.name }, 'tech') },
+        '+ Something to work on'),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'secondary', onclick: () => shareText(t.name, techToText(t)) }, 'Share as text')));
   }
@@ -1439,6 +1472,8 @@
       const old = t.name;
       Object.assign(t, data);
       // Renaming: update your own classes that use the old name.
+      if (old !== name) state.focus.filter(f => isMine(f) && f.kind === 'technique' && sameName(f.topic, old))
+        .forEach(f => { f.topic = name; f.updated = Date.now(); });
       if (old !== name) state.classes.filter(isMine).forEach(c => {
         let hit = false;
         c.blocks.forEach(b => { b.techs = b.techs.map(x => (sameName(x, old) ? (hit = true, name) : x)); });
@@ -1467,6 +1502,214 @@
     toast('Technique deleted');
     go('techs');
   });
+
+  // ---------- working on ----------
+  // Personal training focus points: a detail in a technique, a concept, or anything else.
+  // Private unless you choose to let other coaches see it. Only the person who wrote one can change it.
+  const getFocus = id => state.focus.find(f => f.id === id) || null;
+  const kindName = k => (FOCUS_KINDS.find(x => x[0] === k) || FOCUS_KINDS[2])[1];
+  const FSCOPE_KEY = 'gamebook.focusScope';
+  let focusScope = (() => { try { return localStorage.getItem(FSCOPE_KEY) || 'mine'; } catch (e) { return 'mine'; } })();
+  let focusId = null, focusFrom = null, fdraft = null;
+
+  function openFocus(id, from) { focusId = id; focusFrom = from || 'focus'; go('focusItem'); }
+  function focusBack() {
+    if (focusFrom === 'tech' && getTech(techId)) go('tech');
+    else if (focusFrom === 'classes') go('classes');
+    else go('focus');
+  }
+  const lastCheck = f => f.log.reduce((a, n) => (n.ts > a.ts ? n : a), { ts: 0, date: '' });
+  const recent = (a, b) => (b.updated || b.created) - (a.updated || a.created);
+
+  function focusCard(f, from) {
+    const lc = lastCheck(f);
+    const meta = [
+      !isMine(f) && (f.ownerName || 'Another coach'),
+      f.status === 'done' ? (f.doneAt ? 'Got it ' + fmtDay(new Date(f.doneAt).toLocaleDateString('en-CA')) : 'Got it') : null,
+      f.log.length ? plural(f.log.length, 'check-in') + (lc.date ? ' · last ' + fmtDay(lc.date) : '') : null,
+      isMine(f) && f.shared ? 'Coaches can see' : null
+    ].filter(Boolean).join(' · ');
+    return h('button', { type: 'button', class: 'focus-card' + (f.status === 'done' ? ' done' : ''), onclick: () => openFocus(f.id, from) },
+      h('div', { class: 'fc-main' },
+        h('div', { class: 'fc-top' }, h('span', { class: 'kind ' + f.kind }, kindName(f.kind)), f.topic ? h('span', { class: 'fc-topic' }, f.topic) : null),
+        h('div', { class: 'fc-text' }, f.text),
+        meta ? h('div', { class: 'cc-sub' }, meta) : null),
+      h('span', { class: 'chev' }, '›'));
+  }
+
+  // The "Working on" section at the top of the Classes tab: your current items, newest first.
+  function focusSection() {
+    const mine = state.focus.filter(f => isMine(f) && f.status === 'active').sort(recent);
+    const shown = mine.slice(0, 3);
+    const others = state.focus.some(f => !isMine(f));
+    const done = state.focus.some(f => isMine(f) && f.status === 'done');
+    return [
+      h('div', { class: 'group-head' }, h('span', null, 'Working on'), mine.length ? h('span', { class: 'c' }, mine.length) : null),
+      ...(shown.length ? shown.map(f => focusCard(f, 'classes'))
+        : [h('div', { class: 'conn-none' }, 'Nothing yet. Add a detail, concept or idea you want to work on in your own training.')]),
+      h('div', { class: 'focus-actions' },
+        h('button', { type: 'button', class: 'secondary', onclick: () => startFocus({}, 'classes') }, '+ Add'),
+        mine.length > 3 || done || others
+          ? h('button', { type: 'button', class: 'secondary', onclick: () => go('focus') },
+              mine.length > 3 ? `See all ${mine.length}` : done ? 'See all & got it' : 'See all')
+          : null)
+    ];
+  }
+
+  function renderFocusList() {
+    const others = state.focus.some(f => !isMine(f));
+    const all = others && focusScope === 'all';
+    const scope = state.focus.filter(f => all || isMine(f));
+    const active = scope.filter(f => f.status === 'active').sort(recent);
+    const done = scope.filter(f => f.status === 'done').sort((a, b) => b.doneAt - a.doneAt);
+    const setScope = v => { focusScope = v; try { localStorage.setItem(FSCOPE_KEY, v); } catch (e) { /* ignore */ } renderFocusList(); };
+    const head = (label, n) => h('div', { class: 'group-head' }, h('span', null, label), n ? h('span', { class: 'c' }, n) : null);
+    fill($('#focusList'),
+      h('button', { type: 'button', class: 'primary plan-btn', onclick: () => startFocus({}, 'focus') }, '+ Something to work on'),
+      others ? h('div', { class: 'chips scope' },
+        chip('Mine', !all, () => setScope('mine')),
+        chip('All coaches', all, () => setScope('all'))) : null,
+      head('Working on', active.length),
+      ...(active.length ? active.map(f => focusCard(f, 'focus')) : [h('div', { class: 'conn-none' }, 'Nothing right now.')]),
+      done.length ? head('Got it', done.length) : null,
+      ...done.map(f => focusCard(f, 'focus')),
+      h('p', { class: 'hint' }, all ? 'Other coaches’ items show here only when they choose to share them.'
+        : 'Only you can see these unless you choose “Other coaches can see” on an item.'));
+  }
+
+  function renderFocus() {
+    const f = getFocus(focusId);
+    if (!f) return go('focus');
+    const mine = isMine(f);
+    $('#topAction').hidden = !mine;
+    const tech = f.kind === 'technique' && f.topic ? techByName(f.topic) : null;
+    const input = h('textarea', { id: 'checkInput', rows: '2', placeholder: 'How did it go? What did you notice?' });
+    input.addEventListener('input', () => autosize(input));
+    const redraw = () => { const y = window.scrollY; renderFocus(); window.scrollTo(0, y); };
+    const addCheck = () => {
+      const text = clean(input.value.trim());
+      if (!text) return toast('Write a check-in first');
+      f.log.push({ id: uid(), ts: Date.now(), date: todayISO(), text });
+      f.updated = Date.now();
+      save(); redraw(); toast('Check-in added');
+    };
+    const setStatus = st => {
+      f.status = st; f.doneAt = st === 'done' ? Date.now() : 0; f.updated = Date.now();
+      save(); redraw(); toast(st === 'done' ? 'Nice work' : 'Back on your list');
+    };
+    const started = f.created ? fmtDay(new Date(f.created).toLocaleDateString('en-CA')) : '';
+    const log = f.log.slice().sort((a, b) => b.ts - a.ts).map(n =>
+      h('div', { class: 'card note' },
+        h('div', { class: 'note-head' },
+          h('span', { class: 'note-date' }, fmtDay(n.date)),
+          mine ? h('button', {
+            type: 'button', class: 'icon-btn', 'aria-label': 'Delete check-in',
+            onclick: () => {
+              if (!confirm('Delete this check-in?')) return;
+              f.log = f.log.filter(x => x.id !== n.id); f.updated = Date.now();
+              save(); redraw();
+            }
+          }, '×') : null),
+        h('div', { class: 'text' }, n.text)));
+    fill($('#focusBody'),
+      h('div', { class: 'crumb big' }, [kindName(f.kind), mine ? (f.shared ? 'Coaches can see' : 'Only you') : null].filter(Boolean).join(' · ')),
+      h('h2', { class: 'gname' + (f.topic ? '' : ' as-text') }, f.topic || f.text),
+      mine ? null : h('div', { class: 'coach-line' }, `Shared by ${f.ownerName || 'another coach'}`),
+      h('div', { class: 'meta' }, f.status === 'done'
+        ? `Got it${f.doneAt ? ' ' + fmtDay(new Date(f.doneAt).toLocaleDateString('en-CA')) : ''}${started ? ' · started ' + started : ''}`
+        : started ? `Working on it since ${started}` : 'Working on it'),
+      f.topic ? h('div', { class: 'card focus-text' }, f.text) : null,
+      tech ? h('button', { type: 'button', class: 'tech-open', onclick: () => openTech(tech.id, 'focus') },
+        h('span', null, `Open technique: ${tech.name}`), h('span', { class: 'chev' }, '›')) : null,
+      mine ? h('button', { type: 'button', class: f.status === 'done' ? 'secondary' : 'primary got-it', onclick: () => setStatus(f.status === 'done' ? 'active' : 'done') },
+        f.status === 'done' ? 'Back to working on it' : '✓ Got it') : null,
+      mine || f.log.length ? h('div', { class: 'section-title' }, 'Check-ins') : null,
+      mine ? h('div', { class: 'card note-add' }, input, h('button', { type: 'button', class: 'primary', onclick: addCheck }, 'Add check-in')) : null,
+      ...(log.length ? log : mine ? [h('div', { class: 'hint' }, 'After training, add a quick note on how it went.')] : []),
+      h('div', { class: 'actions' },
+        mine ? null : h('button', { type: 'button', class: 'secondary', onclick: () => {
+          const c = canonFocus(uid(), { kind: f.kind, topic: f.topic, text: f.text, owner: myId(), ownerName: me ? me.name : '', created: Date.now(), updated: Date.now() });
+          state.focus.push(c); save(); toast('Added to your list'); openFocus(c.id, 'focus');
+        } }, 'Add to my list'),
+        mine ? h('button', { type: 'button', class: 'danger-link', onclick: () => {
+          if (!confirm('Delete this item and its check-ins?')) return;
+          state.focus = state.focus.filter(x => x.id !== f.id);
+          save(); toast('Deleted'); focusBack();
+        } }, 'Delete') : null));
+  }
+
+  // Editor. fdraft holds what's typed so switching the kind doesn't lose it.
+  function startFocus(init, from) {
+    focusFrom = from || 'focus';
+    fdraft = Object.assign({ id: null, kind: 'technique', topic: '', text: '', shared: false }, init);
+    go('focusEdit');
+  }
+  function editFocus(id) {
+    const f = getFocus(id);
+    if (!f || !isMine(f)) return;
+    fdraft = { id: f.id, kind: f.kind, topic: f.topic, text: f.text, shared: f.shared };
+    go('focusEdit');
+  }
+  function renderFocusEdit() {
+    if (!fdraft) return go('focus');
+    const d = fdraft;
+    const text = h('textarea', { id: 'fxText', rows: '3', placeholder: d.kind === 'technique' ? 'e.g. Pull them forward more and look away.'
+      : d.kind === 'concept' ? 'e.g. Force them flat, square to the mat, before settling the pin.' : 'e.g. Breathe and stay calm under side control.' });
+    text.value = d.text;
+    text.addEventListener('input', () => { d.text = text.value; autosize(text); });
+    const topic = h('input', { type: 'text', id: 'fxTopic', value: d.topic, autocapitalize: 'sentences', enterkeyhint: 'next',
+      placeholder: d.kind === 'concept' ? 'e.g. Pinning' : 'e.g. Breathing' });
+    topic.addEventListener('input', () => { d.topic = topic.value; });
+    const pickTech = async () => {
+      const res = await pickTechniques(d.topic ? [d.topic] : []);
+      if (!res) return;
+      d.topic = res.length ? res[res.length - 1] : '';
+      renderFocusEdit();
+    };
+    const setKind = k => {
+      if (k === d.kind) return;
+      if (k === 'technique' || d.kind === 'technique') d.topic = ''; // a technique name isn't a concept name and vice versa
+      d.kind = k; renderFocusEdit();
+    };
+    fill($('#focusForm'),
+      h('div', { class: 'field' }, h('span', null, 'What kind?'),
+        h('div', { class: 'chips' }, ...FOCUS_KINDS.map(([k, label]) => chip(label, d.kind === k, () => setKind(k))))),
+      d.kind === 'technique'
+        ? h('div', { class: 'field' }, h('span', null, 'Technique'),
+            h('button', { type: 'button', class: 'pick-tech' + (d.topic ? '' : ' empty'), onclick: pickTech },
+              h('span', null, d.topic || 'Choose a technique'), h('span', { class: 'chev' }, '›')))
+        : h('label', { class: 'field' }, h('span', null, d.kind === 'concept' ? 'Concept' : 'Topic', h('em', null, ' optional')), topic),
+      h('label', { class: 'field' }, h('span', null, 'What I’m working on'), text),
+      h('div', { class: 'field' }, h('span', null, 'Who can see it'),
+        h('div', { class: 'chips' },
+          chip('Only me', !d.shared, () => { d.shared = false; renderFocusEdit(); }),
+          chip('Other coaches can see', d.shared, () => { d.shared = true; renderFocusEdit(); }))),
+      h('button', { type: 'button', class: 'primary', onclick: saveFocus }, d.id ? 'Save changes' : 'Save'));
+    autosize(text);
+  }
+  function saveFocus() {
+    const d = fdraft;
+    if (!d) return;
+    d.text = clean(str(d.text).trim());
+    d.topic = tidy(d.topic);
+    if (!d.text) { toast('Write what you’re working on'); $('#fxText').focus(); return; }
+    let f;
+    if (d.id) {
+      f = getFocus(d.id);
+      if (!f) { toast('This item was removed on another device'); fdraft = null; return go('focus'); }
+      Object.assign(f, { kind: d.kind, topic: d.topic, text: d.text, shared: d.shared, updated: Date.now() });
+    } else {
+      f = canonFocus(uid(), { kind: d.kind, topic: d.topic, text: d.text, shared: d.shared, owner: myId(), ownerName: me ? me.name : '',
+        created: Date.now(), updated: Date.now() });
+      state.focus.push(f);
+    }
+    save();
+    document.activeElement && document.activeElement.blur();
+    fdraft = null;
+    toast('Saved');
+    focusId = f.id;
+    go('focusItem');
+  }
 
   // ---------- backup ----------
   // Asks the live site which version is current, to tell you whether this phone is up to date.
@@ -1582,6 +1825,13 @@
         if (lt) { if (t.updated > lt.updated) Object.assign(lt, t); }
         else if (!techByName(t.name)) state.techniques.push(t);
       });
+      arr(data.focus).forEach(bf => {
+        if (!bf || !bf.id) return;
+        const f = canonFocus(bf.id, bf), lf = getFocus(f.id);
+        if (!isMine(f) || (lf && !isMine(lf))) return; // other coaches' items come from sync, not backups
+        if (!lf) state.focus.push(f);
+        else if (f.updated > lf.updated) Object.assign(lf, f);
+      });
       save(); renderBackup();
       const parts = [added + updated && plural(added + updated, 'game'), nClasses && plural(nClasses, 'class', 'classes')].filter(Boolean);
       toast(parts.length ? `Restored ${parts.join(' and ')}` : 'Everything was already here');
@@ -1633,6 +1883,7 @@
     });
     arr(st.classes).forEach(c => { docs['classes/' + c.id] = canonClass(c.id, c); });
     arr(st.techniques).forEach(t => { docs['techniques/' + t.id] = canonTech(t.id, t); });
+    arr(st.focus).forEach(f => { docs['focus/' + f.id] = canonFocus(f.id, f); });
     return docs;
   }
   function remoteDocs(r) {
@@ -1641,8 +1892,9 @@
     Object.entries(r.games).forEach(([id, d]) => { docs['games/' + id] = canonGame(id, d); });
     Object.entries(r.notes).forEach(([id, d]) => { if (d && d.gameId) docs['notes/' + id] = canonNote(d.gameId, d); });
     // An older cached sync.js doesn't send classes or techniques: keep this device's copies rather than wiping them.
-    const local = (r.classes && r.techniques) ? null : flatten(state);
-    [['classes', canonClass], ['techniques', canonTech]].forEach(([k, canon]) => {
+    // Same for "Working on" when the Firestore rules don't allow it yet.
+    const local = (r.classes && r.techniques && r.focus) ? null : flatten(state);
+    [['classes', canonClass], ['techniques', canonTech], ['focus', canonFocus]].forEach(([k, canon]) => {
       if (r[k]) Object.entries(r[k]).forEach(([id, d]) => { if (d) docs[k + '/' + id] = canon(id, d); });
       else Object.keys(local).forEach(p => { if (p.startsWith(k + '/')) docs[p] = local[p]; });
     });
@@ -1664,7 +1916,7 @@
     // Deep copies, so editing a class never changes sync.base behind our back.
     const pick = pre => Object.keys(docs).filter(p => p.startsWith(pre)).map(p => JSON.parse(JSON.stringify(docs[p])))
       .sort((x, y) => x.created - y.created || x.id.localeCompare(y.id));
-    return { cats, games, classes: pick('classes/'), techniques: pick('techniques/') };
+    return { cats, games, classes: pick('classes/'), techniques: pick('techniques/'), focus: pick('focus/') };
   }
   const docsKey = docs => JSON.stringify(Object.keys(docs).sort().map(k => [k, docs[k]]));
   function diffDocs(next, prev) {
@@ -1679,8 +1931,10 @@
     const out = Object.assign({}, remote);
     for (const p in local) {
       if (p === 'meta/cats') continue;
+      // Another coach's class or item: only they can write it, and the server copy is the truth.
+      if (/^(classes|focus)\//.test(p) && !isMine(local[p])) continue;
       if (!(p in out)) out[p] = local[p];
-      else if (/^(games|classes|techniques)\//.test(p) && local[p].updated > out[p].updated) out[p] = local[p];
+      else if (/^(games|classes|techniques|focus)\//.test(p) && local[p].updated > out[p].updated) out[p] = local[p];
     }
     const lc = local['meta/cats'] && local['meta/cats'].cats;
     const rc = remote['meta/cats'] && remote['meta/cats'].cats;
@@ -1699,12 +1953,19 @@
     return out;
   }
 
+  // While the rules refuse "Working on", keep those changes on this device and merge them in once allowed.
+  function writable({ up, del }) {
+    if (!sync.focusDenied) return { up, del };
+    const isF = p => p.startsWith('focus/');
+    if (up.some(([p]) => isF(p)) || del.some(isF)) try { localStorage.setItem(DIRTY_KEY, '1'); } catch (e) { /* ignore */ }
+    return { up: up.filter(([p]) => !isF(p)), del: del.filter(p => !isF(p)) };
+  }
   function pushChanges() {
     if (!sync.on) return;
     if (!sync.ready) { try { localStorage.setItem(DIRTY_KEY, '1'); } catch (e) { /* ignore */ } return; }
     const next = flatten(state);
-    const { up, del } = diffDocs(next, sync.base);
-    if (!up.length && !del.length) return;
+    const { up, del } = writable(diffDocs(next, sync.base));
+    if (!up.length && !del.length) { sync.base = next; return; }
     sync.base = next;
     sync.pending = true;
     refreshSyncUI();
@@ -1712,7 +1973,9 @@
   }
   function syncWriteError(err) {
     console.error(err);
-    toast(err && err.code === 'permission-denied' ? "This account can't change the shared library" : "Couldn't sync. It will retry.");
+    toast(err && err.code === 'permission-denied'
+      ? (sync.focusDenied ? "“Working on” can't sync until the Firebase rules are updated" : "This account can't change the shared library")
+      : "Couldn't sync. It will retry.");
   }
 
   function applyIncoming(docs) {
@@ -1724,7 +1987,7 @@
   }
 
   function rerenderAfterRemote() {
-    if (view === 'edit' || view === 'classEdit' || view === 'techEdit') return; // never disturb a form someone is typing in
+    if (view === 'edit' || view === 'classEdit' || view === 'techEdit' || view === 'focusEdit') return; // never disturb a form someone is typing in
     const y = window.scrollY;
     if (view === 'detail') {
       if (!getGame(gameId)) { toast('This game was removed on another device'); return go('library'); }
@@ -1746,7 +2009,15 @@
     } else if (view === 'tech') {
       if (!getTech(techId)) { toast('This technique was removed on another device'); return go('techs'); }
       renderTech();
-    } else if (view === 'classes') renderClasses();
+    } else if (view === 'focusItem') {
+      if (!getFocus(focusId)) { toast('This item was removed'); return go('focus'); }
+      const box = $('#checkInput');
+      if (box && document.activeElement === box) return; // typing a check-in
+      const keep = box ? box.value : '';
+      renderFocus();
+      if (keep) { const n = $('#checkInput'); n.value = keep; autosize(n); }
+    } else if (view === 'focus') renderFocusList();
+    else if (view === 'classes') renderClasses();
     else if (view === 'techs') {
       const a = document.activeElement;
       renderTechs();
@@ -1769,7 +2040,7 @@
       if (!migrated && !r.fromServer) { refreshSyncUI(); return; } // first time: wait for the real server copy
       if (!migrated || dirty) {
         incoming = mergeDocs(flatten(state), remote);
-        const { up, del } = diffDocs(incoming, remote);
+        const { up, del } = writable(diffDocs(incoming, remote));
         if (up.length || del.length) { sync.pending = true; Sync.write(up, del).catch(syncWriteError); }
       }
       try { localStorage.setItem(migratedKey(), '1'); localStorage.removeItem(DIRTY_KEY); } catch (e) { /* ignore */ }
@@ -1779,14 +2050,22 @@
     sync.base = incoming;
     applyIncoming(incoming);
     if (firstReady && claimClasses()) { save(); rerenderAfterRemote(); }
+    // "Working on" isn't reaching the server yet: merge again next time so nothing written meanwhile is lost.
+    if (sync.focusDenied) try { localStorage.setItem(DIRTY_KEY, '1'); } catch (e) { /* ignore */ }
     refreshSyncUI();
   }
 
   function onAuth(u) {
     if (u && u.verified) setMe(u);
-    sync.user = u; sync.ready = false; sync.base = null; sync.pending = false; sync.fromServer = false;
+    sync.user = u; sync.ready = false; sync.base = null; sync.pending = false; sync.fromServer = false; sync.focusDenied = false;
     sync.busy = false;
     sync.status = !u ? 'signedout' : u.verified ? 'connecting' : 'unverified';
+    refreshSyncUI(true);
+  }
+  // The Firestore rules don't have the "Working on" section yet: everything else still syncs.
+  function onFocusError(err) {
+    console.error(err);
+    sync.focusDenied = true;
     refreshSyncUI(true);
   }
   function onSyncError(err) {
@@ -1854,6 +2133,8 @@
     const rows = [h('div', { class: 'sync-status' }, h('span', { class: 'sdot ' + tone }), h('span', null, label))];
     if (sync.user) rows.push(h('div', { class: 'sync-who' }, `Signed in as ${sync.user.email}`));
     if (sync.msg) rows.push(h('div', { class: 'sync-msg' }, sync.msg));
+    if (sync.focusDenied && sync.status === 'ready') rows.push(h('div', { class: 'sync-msg' },
+      '“Working on” is saved on this device only until the Firebase rules are updated (see the README).'));
 
     if (!sync.on) {
       // nothing else to show
@@ -1887,7 +2168,7 @@
 
   // ---------- start ----------
   go('library');
-  if (sync.on) Sync.init({ onAuth, onRemote, onError: onSyncError });
+  if (sync.on) Sync.init({ onAuth, onRemote, onError: onSyncError, onFocusError });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 })();

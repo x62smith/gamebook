@@ -8,7 +8,7 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
-  collection, doc, onSnapshot, writeBatch
+  collection, doc, onSnapshot, writeBatch, query, where
 } from 'firebase/firestore';
 
 const cfg = window.FIREBASE_CONFIG || {};
@@ -33,10 +33,15 @@ if (configured) {
   let cb = { onAuth() {}, onRemote() {}, onError() {} };
   let unsubs = [];
   const COLS = ['games', 'notes', 'classes', 'techniques'];
-  const flags = () => Object.fromEntries([...COLS, 'cats'].map(k => [k, false]));
+  // "Working on" items (focus/) are personal: only your own and ones others chose to share can be read,
+  // so they come from two queries instead of the whole collection.
+  const FOCUS = ['focusMine', 'focusShared'];
+  const flags = () => Object.fromEntries([...COLS, ...FOCUS, 'cats'].map(k => [k, false]));
   const got = flags(), fromServer = flags(), pending = flags();
   const remote = { cats: null };
   COLS.forEach(k => { remote[k] = {}; });
+  const focusPart = { focusMine: {}, focusShared: {} };
+  let focusDenied = false; // rules not updated yet: carry on without "Working on" sync
 
   function stop() {
     unsubs.forEach(u => { try { u(); } catch (e) { /* ignore */ } });
@@ -44,12 +49,15 @@ if (configured) {
     for (const k of Object.keys(got)) { got[k] = false; fromServer[k] = false; pending[k] = false; }
     COLS.forEach(k => { remote[k] = {}; });
     remote.cats = null;
+    focusPart.focusMine = {}; focusPart.focusShared = {};
+    focusDenied = false;
   }
 
   function emit() {
     const keys = Object.keys(got);
     if (!keys.every(k => got[k])) return;
-    cb.onRemote(Object.assign({}, remote, {
+    const focus = focusDenied ? null : Object.assign({}, focusPart.focusShared, focusPart.focusMine);
+    cb.onRemote(Object.assign({}, remote, { focus }, {
       fromServer: keys.every(k => fromServer[k]),
       pending: keys.some(k => pending[k])
     }));
@@ -67,9 +75,29 @@ if (configured) {
     }, err => cb.onError(err));
   }
 
-  function start() {
+  function listenFocus(key, q) {
+    return onSnapshot(q, { includeMetadataChanges: true }, snap => {
+      const out = {};
+      snap.forEach(d => { out[d.id] = d.data(); });
+      focusPart[key] = out;
+      got[key] = true;
+      fromServer[key] = !snap.metadata.fromCache;
+      pending[key] = snap.metadata.hasPendingWrites;
+      emit();
+    }, err => {
+      // Usually: the Firestore rules don't have the focus section yet. Don't let that stop everything else syncing.
+      focusDenied = true;
+      FOCUS.forEach(k => { got[k] = true; fromServer[k] = true; pending[k] = false; });
+      if (cb.onFocusError) cb.onFocusError(err);
+      emit();
+    });
+  }
+
+  function start(uid) {
     stop();
     COLS.forEach(k => unsubs.push(listenCollection(k)));
+    unsubs.push(listenFocus('focusMine', query(collection(db, 'focus'), where('owner', '==', uid))));
+    unsubs.push(listenFocus('focusShared', query(collection(db, 'focus'), where('shared', '==', true))));
     unsubs.push(onSnapshot(doc(db, 'meta', 'cats'), { includeMetadataChanges: true }, snap => {
       remote.cats = snap.exists() ? snap.data() : null;
       got.cats = true;
@@ -84,7 +112,7 @@ if (configured) {
     onAuthStateChanged(auth, user => {
       stop();
       cb.onAuth(user ? { uid: user.uid, email: user.email, name: user.displayName || "", verified: user.emailVerified } : null);
-      if (user && user.emailVerified) start();
+      if (user && user.emailVerified) start(user.uid);
     });
   };
 
@@ -105,20 +133,26 @@ if (configured) {
     await u.getIdToken(true);
     if (u.emailVerified) {
       cb.onAuth({ uid: u.uid, email: u.email, name: u.displayName || "", verified: true });
-      start();
+      start(u.uid);
     }
     return u.emailVerified;
   };
   api.signOut = () => signOut(auth);
 
   // upserts: [[path, data], ...]  deletes: [path, ...]
+  // "Working on" items go in their own batch, so if the rules refuse them the games, classes etc. still save.
   api.write = async (upserts, deletes) => {
-    const ops = [...upserts.map(([p, d]) => ['s', p, d]), ...deletes.map(p => ['d', p])];
-    for (let i = 0; i < ops.length; i += 400) {
-      const batch = writeBatch(db);
-      ops.slice(i, i + 400).forEach(([t, p, d]) => { if (t === 's') batch.set(doc(db, p), d); else batch.delete(doc(db, p)); });
-      await batch.commit();
-    }
+    const all = [...upserts.map(([p, d]) => ['s', p, d]), ...deletes.map(p => ['d', p])];
+    const isFocus = op => op[1].startsWith('focus/');
+    const commit = async ops => {
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 400).forEach(([t, p, d]) => { if (t === 's') batch.set(doc(db, p), d); else batch.delete(doc(db, p)); });
+        await batch.commit();
+      }
+    };
+    await commit(all.filter(op => !isFocus(op)));
+    await commit(all.filter(isFocus));
   };
 }
 
